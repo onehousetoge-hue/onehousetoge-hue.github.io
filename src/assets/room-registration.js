@@ -54,7 +54,7 @@ function init(form) {
   const send = find("[data-send]");
   const summary = find("[data-chat-summary]"), chips = find("[data-chat-facts]");
   const undo = find("[data-chat-undo]"), cancel = find("[data-cancel-correction]"), progress = find("[data-room-progress]");
-  let pendingTurn, correction, previousTurn;
+  let pendingTurn, correction, previousTurn, creditNotice = "";
   let stage = "chat", lastQuestion, editedInDetails = false;
   log.addEventListener("scroll", () => log.toggleAttribute("data-scrolled", log.scrollTop > 3), { passive: true });
   historyButton.onclick = () => {
@@ -111,7 +111,7 @@ function init(form) {
     renderChips(data);
     const missing = firstMissing(), focus = correction || missing, choices = find(".rr-choices");
     composer.placeholder = !hasFields ? "예: 공릉동에 방 한 개가 있어요. 다음 달부터 입주할 수 있어요." : hints[focus] || "예: 월세는 40만 원이에요";
-    composer.setAttribute("aria-label", correction ? roomFields[correction] + " 수정할 내용" : "AI에게 방 설명 보내기");
+    composer.setAttribute("aria-label", correction ? roomFields[correction] + " 수정할 내용" : "방 설명 입력");
     chatNext.hidden = Boolean(missing || correction);
     if (undo) undo.hidden = !previousTurn;
     if (cancel) cancel.hidden = !correction;
@@ -191,8 +191,12 @@ function init(form) {
     const missing = firstMissing(), focus = correction || missing || "";
     const previousAvailability = input("availability").value;
     let patch, aiReply = "", notice = "";
+    const continueLocally = " 이 기기에서 계속 작성하거나 ‘직접 입력’을 선택해 주세요.";
     if (quickChoice) {
       patch = extractRoom(text, focus, previousAvailability);
+    } else if (creditNotice) {
+      patch = offlineRoomTurn(text, focus, previousAvailability);
+      notice = creditNotice + continueLocally;
     } else {
       const controller = new AbortController();
       markPending(controller); notify("AI가 방 설명을 읽고 있어요.");
@@ -208,14 +212,21 @@ function init(form) {
           if (pendingTurn !== controller) return;
           composer.value = ""; notify(""); ask("개인정보가 있을 수 있어 이 문장은 AI에 전달하지 않았어요. "); return;
         }
-        if (!response.ok) throw Error(response.status === 429 ? "LIMIT" : "UNAVAILABLE");
+        if (response.status === 429) {
+          const limit = await response.json().catch(() => null);
+          if (pendingTurn !== controller) return;
+          if (limit?.error === "monthly_budget") creditNotice = "이번 달 AI 이용 한도에 도달했어요.";
+          if (limit?.error === "free_credit_exhausted") creditNotice = "AI 무료 이용분을 모두 사용했어요.";
+          throw Error("LIMIT");
+        }
+        if (!response.ok) throw Error("UNAVAILABLE");
         const result = await response.json();
         if (result.source !== "llm" || !result.fields || typeof result.fields !== "object" || Array.isArray(result.fields)) throw Error("FORMAT");
         patch = correction ? result.fields : completeRoomTurn(text, focus, previousAvailability, result.fields);
         aiReply = typeof result.reply === "string" ? result.reply : "";
       } catch (error) {
         patch = offlineRoomTurn(text, focus, previousAvailability);
-        notice = (error.message === "LIMIT" ? "AI 이용 한도에 도달했어요." : "AI에 연결할 수 없어요.") + " 기기에서 방 조건을 정리하거나 ‘직접 입력’으로 계속할 수 있어요.";
+        notice = (creditNotice || (error.message === "LIMIT" ? "AI 이용이 잠시 제한됐어요." : "AI에 연결할 수 없어요.")) + continueLocally;
       } finally {
         clearTimeout(timeout);
         cancelled = pendingTurn !== controller;

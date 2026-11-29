@@ -175,6 +175,13 @@ test("privacy distinguishes room diagnosis from quick callbacks and past inquiri
   assert.match(policy, /빠른 상담 신청에서도 사진을 요구하지 않습니다/);
 });
 
+test("room AI privacy separates response storage from the provider's abuse logs", async () => {
+  const html = await readFile(routeFile("/reservation/privacy/"), "utf8");
+  const section = html.split('<h3 id="room-ai">')[1].split(/<h[23][\s>]/)[0];
+  for (const term of ["Cloudflare Workers", "OpenAI API", "이번에 입력한 문장과 현재 질문의 항목명", "사진, 이전 대화와 유입 정보", "store: false", "로그를 기본적으로 최대 30일", 'href="https://developers.openai.com/api/docs/guides/your-data"']) assert.ok(section.includes(term), term);
+  assert.doesNotMatch(section, /Workers AI|Gemma/);
+});
+
 test("unused thank-you routes are absent from build and all public journeys", async () => {
   for (const route of ["/thanks/consultation/", "/thanks/partnership/"]) {
     await assert.rejects(stat(routeFile(route)), { code: "ENOENT" });

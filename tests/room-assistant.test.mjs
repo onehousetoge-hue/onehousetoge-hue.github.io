@@ -1,76 +1,110 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { DailyBudget, model } from "../room-assistant/worker.mjs";
+import { createRoomAssistant, DailyBudget } from "../room-assistant/worker.mjs";
+import { openAIModel, prepareOpenAIRequest } from "../room-assistant/openai.mjs";
 import { extractRoom } from "../src/assets/room-description.js";
 
 const origin = "https://hanjibung.kr";
+const grantHeaders = {
+  "x-room-grant-start": "2026-11-12T00:00:00Z",
+  "x-room-grant-end": "2026-12-12T00:00:00Z",
+};
 function post(message, extra = {}, site = origin) {
   return new Request("https://example.test/interpret", {
     method: "POST", headers: { Origin: site, "Content-Type": "application/json" },
     body: JSON.stringify({ message, focus: "rooms", ...extra }),
   });
 }
-function bindings(run) {
+function permitted() {
+  return new Response(null, { status: 204, headers: grantHeaders });
+}
+function bindings(budgetFetch = permitted) {
   return {
-    AI: { run },
+    OPENAI_API_KEY: "test-room-provider-key",
     ROOM_RATE: { limit: async () => ({ success: true }) },
-    ROOM_BUDGET: { idFromName: name => name, get: () => ({ fetch: async () => new Response(null, { status: 204 }) }) },
+    ROOM_BUDGET: {
+      idFromName: name => name,
+      get: () => ({ fetch: async (url, init) => budgetFetch(new Request(url, init)) }),
+    },
   };
 }
-test("an AI turn uses the pinned model, transmits only the current turn and accepts quoted room facts", async () => {
+function modelOutput(updates, reply = "") {
+  return Response.json({
+    status: "completed",
+    output: [{
+      type: "message", role: "assistant", status: "completed",
+      content: [{ type: "output_text", text: JSON.stringify({ updates, reply }) }],
+    }],
+  });
+}
+
+test("a turn reserves its server-calculated cost once before sending only the current turn to the pinned model", async () => {
   const message = "딸들이 쓰던 침실 둘을 내놓을게요. 설 연휴가 끝나면 들어오셔도 돼요.";
   assert.equal(extractRoom(message, "rooms").rooms, undefined);
-  const env = bindings(async (id, data) => {
-    assert.equal(id, model);
-    assert.deepEqual(JSON.parse(data.messages[1].content), { message, focus: "rooms" });
-    return { choices: [{ message: { content: JSON.stringify({ updates: [
+  const calls = [];
+  const env = bindings(req => {
+    calls.push({ path: new URL(req.url).pathname, method: req.method, charge: req.headers.get("x-reservation-micros") });
+    return permitted();
+  });
+  const worker = createRoomAssistant(async (url, init) => {
+    calls.push({ path: url, init });
+    return modelOutput([
       { field: "rooms", value: "2개", quote: "침실 둘" },
       { field: "availability", value: "설 연휴 이후", quote: "설 연휴가 끝나면" },
       { field: "rent", value: "45만 원", quote: "침실 둘" },
       { field: "name", value: "방 주인", quote: "침실 둘" },
       { field: "floor", value: "3층", quote: "3층" },
-    ] }) } }] };
+    ]);
   });
-  const response = await worker.fetch(post(message), env);
+  const req = post(message);
+  req.headers.set("x-reservation-micros", "1");
+  const response = await worker.fetch(req, env);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("Access-Control-Allow-Origin"), origin);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(await response.json(), { source: "llm", model, fields: { rooms: "2개", availability: "설 연휴 이후" }, reply: "" });
+  assert.deepEqual(await response.json(), { source: "llm", model: openAIModel, fields: { rooms: "2개", availability: "설 연휴 이후" }, reply: "" });
+  assert.deepEqual(calls.map(call => call.path), ["/reserve", "https://api.openai.com/v1/responses"]);
+  assert.equal(calls[0].method, "POST");
+  const data = JSON.parse(calls[1].init.body);
+  assert.deepEqual(JSON.parse(data.input), { message, focus: "rooms" });
+  assert.equal(calls[0].charge, String(prepareOpenAIRequest(data.instructions, JSON.parse(data.input)).reservationMicros));
+  assert.notEqual(calls[0].charge, "1");
+  assert.equal(data.model, openAIModel);
+  assert.equal(data.store, false);
+  assert.equal(data.text.format.type, "json_schema");
+  assert.equal(data.text.format.strict, true);
 });
-test("private inputs, unexpected form fields, foreign origins and oversized turns never reach inference", async () => {
-  let calls = 0;
-  const env = bindings(() => { calls++; });
+
+test("private inputs, unexpected form fields, foreign origins and oversized turns never reach a reservation or inference", async () => {
+  const calls = [];
+  const worker = createRoomAssistant(async () => { calls.push("upstream"); return modelOutput([]); });
+  const env = bindings(() => { calls.push("budget"); return permitted(); });
   for (const [req, status] of [
     [post("방 하나, 시험길 17"), 422], [post("０１０－００００－００００"), 422],
     [post("제 이름은 방문자예요"), 422], [post("연락은 test@example.org로"), 422],
     [post("두 개", { contact: "test" }), 400], [post("두 개", { focus: "address" }), 400],
     [post("가".repeat(2000)), 400], [post("두 개", {}, "https://example.org"), 403],
   ]) assert.equal((await worker.fetch(req, env)).status, status);
-  assert.equal(calls, 0);
+  assert.deepEqual(calls, []);
 });
-test("model uncertainty, quota exhaustion and transport failures remain distinct", async () => {
+
+test("ambiguous facts retain only the model's clarification", async () => {
   const msg = "월세 50, 입주는 2월 30일, 다음 달에는 입주가 안 돼요. 침실 둘.";
-  const env = bindings(async () => ({ response: { updates: [
+  const worker = createRoomAssistant(async () => modelOutput([
     { field: "rent", value: "50만 원", quote: "월세 50" },
     { field: "availability", value: "2월 30일", quote: "2월 30일" },
     { field: "availability", value: "다음 달", quote: "다음 달에는 입주가 안 돼요" },
     { field: "area", value: "2평", quote: "침실 둘" },
     { field: "rooms", value: "8개", quote: "침실 둘" },
-  ], reply: "월세의 금액과 단위를 함께 적어 주시겠어요?" } }));
-  const result = await (await worker.fetch(post(msg), env)).json();
+  ], "월세의 금액과 단위를 함께 적어 주시겠어요?"));
+  const result = await (await worker.fetch(post(msg), bindings())).json();
   assert.deepEqual(result.fields, {});
   assert.match(result.reply, /단위/);
-  for (const upstream of [async () => { throw Error("offline"); }, async () => ({ response: "not json" })]) {
-    assert.equal((await worker.fetch(post(msg), bindings(upstream))).status, 503);
-  }
-  env.AI.run = assert.fail;
-  env.ROOM_BUDGET.get = () => ({ fetch: async () => new Response(null, { status: 429 }) });
-  assert.equal((await worker.fetch(post(msg), env)).status, 429);
 });
 
 async function interpret(message, updates, focus = "") {
-  const env = bindings(async () => ({ response: { updates } }));
-  const response = await worker.fetch(post(message, { focus }), env);
+  const worker = createRoomAssistant(async () => modelOutput(updates));
+  const response = await worker.fetch(post(message, { focus }), bindings());
   assert.equal(response.status, 200);
   return (await response.json()).fields;
 }
@@ -125,13 +159,85 @@ test("focused short answers and spoken Korean money keep their original amount a
   assert.match(spoken.rent.replace(/\s/g, ""), /^(?:삼십오만원|35만원|350000원)$/);
 });
 
-test("the daily limit is shared by all visits and starts again on the next UTC date", async () => {
-  const values = new Map();
-  const tx = { get: key => values.get(key), put: (key, value) => values.set(key, value) };
-  const limit = new DailyBudget({ storage: { transaction: fn => fn(tx) } });
-  for (let n = 0; n < 120; n++) assert.equal((await limit.fetch()).status, 204);
-  assert.equal((await limit.fetch()).status, 429);
-  assert.deepEqual(Object.keys(values.get("usage")).sort(), ["count", "day"]);
-  values.set("usage", { day: "2020-01-01", count: 120 });
-  assert.equal((await limit.fetch()).status, 204);
+test("quota gates do not send user text upstream or consume additional reservations", async () => {
+  const message = "빈 방 둘 있어요.";
+  const calls = [];
+  const worker = createRoomAssistant(async () => { calls.push("upstream"); return modelOutput([]); });
+  const env = bindings(() => { calls.push("budget"); return permitted(); });
+  env.ROOM_RATE.limit = async () => ({ success: false });
+  assert.equal((await worker.fetch(post(message), env)).status, 429);
+  assert.deepEqual(calls, []);
+  const noKey = bindings(() => { calls.push("budget"); return permitted(); });
+  delete noKey.OPENAI_API_KEY;
+  assert.equal((await worker.fetch(post(message), noKey)).status, 503);
+  assert.deepEqual(calls, []);
+  for (const [status, error, expected] of [
+    [429, "daily_limit", 429], [429, "monthly_budget", 429], [429, "free_credit_exhausted", 429],
+    [503, "unavailable", 503], [200, "unexpected", 503],
+  ]) {
+    const denied = bindings(req => {
+      calls.push(new URL(req.url).pathname);
+      return Response.json({ error }, { status });
+    });
+    const response = await worker.fetch(post(message), denied);
+    assert.equal(response.status, expected);
+    if (expected === 429) assert.equal((await response.json()).error, error);
+    assert.deepEqual(calls.splice(0), ["/reserve"]);
+  }
+});
+
+test("only an exhausted provider balance blocks the same confirmed grant after its reservation", async () => {
+  const message = "침실 둘 있어요.";
+  for (const [mode, status, expectedBlock] of [
+    ["insufficient_quota", 429, true], ["credit_balance_exhausted", 429, true],
+    ["rate_limit_exceeded", 429, false], ["network", 503, false], ["malformed", 503, false], ["access", 503, false],
+  ]) {
+    const calls = [];
+    let exhaustedGrant;
+    const worker = createRoomAssistant(async () => {
+      calls.push("upstream");
+      if (mode === "network") throw Error("private provider detail");
+      if (mode === "malformed") return new Response("private provider detail");
+      return Response.json({ error: { code: mode, message: "private provider detail" } }, { status: mode === "access" ? 401 : 429 });
+    });
+    const env = bindings(req => {
+      const path = new URL(req.url).pathname;
+      calls.push(path);
+      if (path === "/exhaust") exhaustedGrant = req;
+      return permitted();
+    });
+    const response = await worker.fetch(post(message), env);
+    assert.equal(response.status, status, mode);
+    const body = await response.json();
+    assert.doesNotMatch(JSON.stringify(body), /private provider detail|test-room-provider-key/);
+    if (expectedBlock) {
+      assert.equal(body.error, "free_credit_exhausted");
+      assert.equal(exhaustedGrant?.method, "POST");
+      for (const [header, value] of Object.entries(grantHeaders)) assert.equal(exhaustedGrant.headers.get(header), value);
+    }
+    assert.deepEqual(calls, expectedBlock ? ["/reserve", "upstream", "/exhaust"] : ["/reserve", "upstream"]);
+  }
+});
+
+test("budget routes stay internal and reject direct reservations without a valid cost or POST", async () => {
+  let internalCalls = 0;
+  const env = bindings(() => { internalCalls++; return permitted(); });
+  const worker = createRoomAssistant(async () => { internalCalls++; return modelOutput([]); });
+  for (const path of ["/reserve", "/exhaust"]) {
+    const response = await worker.fetch(new Request("https://example.test" + path, { method: "POST", headers: { Origin: origin } }), env);
+    assert.equal(response.status, 404);
+  }
+  let writes = 0;
+  const storage = { transaction: async work => work({ get: async () => undefined, put: async () => { writes++; } }) };
+  const budget = new DailyBudget({ storage }, {
+    OPENAI_ROOM_BUDGET_MICRO_USD: "100000", OPENAI_FREE_GRANT_MICRO_USD: "100000",
+    OPENAI_FREE_GRANT_START: "2026-01-01T00:00:00Z", OPENAI_FREE_GRANT_END: "2027-01-01T00:00:00Z",
+  });
+  for (const [method, cost] of [["GET", "1000"], ["POST", null], ["POST", "0"], ["POST", "-1"], ["POST", "1.5"]]) {
+    const headers = cost === null ? {} : { "x-reservation-micros": cost };
+    const response = await budget.fetch(new Request("https://budget/reserve", { method, headers }));
+    assert.ok(response.status >= 400, method + " " + cost);
+  }
+  assert.equal(internalCalls, 0);
+  assert.equal(writes, 0);
 });
