@@ -252,6 +252,22 @@ test("after a correction or service answer the contact and review prompts alread
   }
 });
 
+test("a room correction followed by a student-choice question works after review, even when the model misses both", async () => {
+  const context = { fields: { location: "공릉동", targetRoom: "작은방" }, hasContact: true,
+    recent: [{ role: "assistant", text: "방 정보를 확인하고 신청 여부를 결정해 주세요." }] };
+  for (const question of ["학생은 제가 고를 수 있죠?", "학생을 제가 골라도 되나요?"]) {
+    const result = await converse("작은방 말고 서재로 바꿔주세요. " + question, {
+      focus: "", context, updates: [], intent: "service_other",
+    });
+    assert.deepEqual(result.fields, { targetRoom: "서재" });
+    assert.match(result.reply, /^학생 소개서.*집주인이 직접 결정/);
+    assert.match(result.reply, /서재/);
+    assert.doesNotMatch(result.reply, /매니저에게 확인|번호|신청 여부/);
+    assert.equal(result.action, "review");
+    assert.equal(result.nextField, "");
+  }
+});
+
 test("private inputs, unexpected form fields, foreign origins and oversized turns never reach a reservation or inference", async () => {
   const calls = [];
   const worker = createRoomAssistant(async () => { calls.push("upstream"); return modelOutput([]); });

@@ -103,7 +103,8 @@ function offeredDescription(text, label, focus) {
     if (index < 0 || /(?:제|내|가족|부모님|아이|자녀)(?:가|는|들만|만)?\s*(?:쓰는|써요|씁니다|쓸|사용(?:해요|합니다|할|하는))|(?:내놓|내어주|빌려주)지\s*않/.test(clause)) return false;
     if (/(?:내놓|내어|내줄|내주|빌려|제공|세\s*놓|빈\s*방|비어|남아|남는|하숙|학생.{0,5}쓰)/.test(clause)) return true;
     const suffix = clause.slice(index + label.length).trim();
-    return focus === "targetRoom" && /^(?:이?에요|예요|이요|입니다|요|(?:으?로|을|를)\s*(?:할게요|정했어요|바꿔\s*주세요))?$/.test(suffix);
+    if (/^(?:으?로|을|를)\s*(?:바꿔\s*(?:주세요|줘요|줘)|변경해\s*(?:주세요|줘요|줘)|정했어요|할게요)$/.test(suffix)) return true;
+    return focus === "targetRoom" && /^(?:이?에요|예요|이요|입니다|요)?$/.test(suffix);
   });
 }
 
@@ -129,7 +130,7 @@ function turnIntent(text, intent) {
   if (/[?？]|나요|까요|어떻게|얼마|궁금/.test(text)) {
     if (/수수료|이용\s*(?:료|비용)/.test(text)) return "service_fees";
     if (/(?:월세|임대료).*(?:얼마|예상|진단)|얼마.*(?:받|월세)/.test(text)) return "service_rent";
-    if (/(?:학생|입주자).*(?:소개서|선택|고르|결정)|누구.*결정/.test(text)) return "service_students";
+    if (/(?:학생|입주자).*(?:소개서|선택|고르|고를|골라|결정)|누구.*결정/.test(text)) return "service_students";
     if (/방문.*(?:일정|예약|언제|어떻게)|(?:일정|예약).*방문/.test(text)) return "service_visit";
     if (/사진.*(?:필수|꼭|없어|필요)/.test(text)) return "service_photos";
   }
@@ -173,6 +174,9 @@ function conversationalResponse(text, focus, context, fields, classified, propos
     nextField = askLocation ? "location" : "targetRoom";
   }
   let reply = Object.hasOwn(serviceAnswers, intent) ? serviceAnswers[intent] : "";
+  if (reply && fields.targetRoom && prior.targetRoom && fields.targetRoom !== prior.targetRoom) {
+    reply += " 수정한 방은 ‘" + fields.targetRoom + "’입니다.";
+  }
   if (intent === "submit") reply = "등록은 마지막 확인 화면에서 내용을 검토하고 직접 신청해 주세요.";
   if (intent === "greeting") reply = "안녕하세요. 한지붕 방 등록을 도와드릴게요.";
   if (cleared) reply = "선택한 방을 등록 내용에서 뺐어요.";
