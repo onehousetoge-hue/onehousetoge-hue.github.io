@@ -249,18 +249,30 @@ test("the parent and room diagnostic share GA without exposing inquiry details",
   }
 });
 
-test("the entire blue house card opens the host guide and both guide actions reach the corresponding forms", async () => {
+test("the entire blue house card opens the host guide", async () => {
   const home = await readFile(routeFile("/"), "utf8");
   const card = home.match(/<a class="host-intro-container host-intro-empathy-card" href="\/how-it-works\/"[^>]*>([\s\S]*?)<\/a>/);
   assert.ok(card);
   for (const part of ["host-intro-first-bubble", "/assets/host/house.webp", "host-intro-second-bubble", "host-intro-empathy-caption"]) assert.ok(card[1].includes(part), part);
   assert.doesNotMatch(card[1], /<(?:a|button)\b/);
+});
 
+test("hosts can preview a student introduction and understand their options before deciding", async () => {
   const guide = await readFile(routeFile("/how-it-works/"), "utf8");
-  const body = guide.match(/<div class="host-guide">([\s\S]*?)<footer /)[1];
-  assert.match(body, /href="\/reservation\/">우리 집 빈 방 예상 월세 알아보기/);
-  assert.match(body, /href="\/rooms\/register\/">방 등록하기/);
-  assert.deepEqual([...body.matchAll(/<li><h3>([^<]+)<\/h3>/g)].map(match => match[1]), ["방 등록하기", "학생 소개서 받아보기", "집주인이 최종 결정하기"]);
+  const body = guide.match(/<main\b[^>]*>([\s\S]*?)<footer\b/)[1];
+  const heading = body.match(/<h1\b[^>]*\bid="guide-title"[^>]*>([\s\S]*?)<\/h1>/);
+  assert.ok(heading, "the guide needs its own page heading");
+  const title = heading[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  assert.match(title, /우리 집에 함께 살 학생,\s*집주인이 직접 결정해요\./);
+  assert.match(body, /<a\b[^>]*\bhref="#student-letter"/);
+  const letter = body.match(/<section\b[^>]*\bid="student-letter"[^>]*>([\s\S]*?)<\/section>/);
+  assert.ok(letter, "the example link should open the student letter");
+  assert.match(letter[1], /학생 소개서/);
+  assert.match(letter[1], /예시/);
+  assert.match(body, /함께 살고 싶어요/);
+  assert.match(body, /다른 학생을 만나볼래요/);
+  assert.match(body, /<a\b[^>]*\bhref="\/rooms\/register\/"/);
+  assert.match(body, /<a\b[^>]*\bhref="\/reservation\/"/);
   assert.match(guide, /rel="canonical" href="https:\/\/hanjibung\.kr\/how-it-works\/"/);
 });
 
