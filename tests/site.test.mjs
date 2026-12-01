@@ -84,14 +84,30 @@ test("the main host guide follows the reference sequence with HanJibung's own id
   assert.match(html, /<noscript><img [^>]*src="\/assets\/host\/hero-household\.webp"/);
 });
 
-test("the about page features the MBC video without the two secondary links", async () => {
+test("the about page opens with the MBC broadcast and credits the reporting in context", async () => {
   const html = await readFile(routeFile("/about/"), "utf8");
-  const cover = html.match(/<section class="about-cover"[\s\S]*?<\/section>/)[0];
-  assert.match(cover, /<h1 id="about-title">MBC/);
-  assert.doesNotMatch(cover, /MBC 기사 읽기|한지붕이 하는 일|class="about-actions"/);
+  const main = html.match(/<main\b[^>]*>([\s\S]*?)<footer\b/)[1];
+  const cover = main.match(/<section\b[\s\S]*?<\/section>/)[0];
+  const heading = cover.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/)[1];
+  assert.match(heading.replace(/<[^>]+>/g, " "), /MBC\s*뉴스데스크/);
+  assert.equal((cover.match(/<a\b/g) || []).length, 1, "the broadcast is the only link in the cover");
   assert.match(cover, /href="https:\/\/www\.youtube\.com\/watch\?v=DdCxyz9kNs4"/);
   assert.match(cover, /datetime="2026-09-12"/);
-  assert.doesNotMatch(cover, /<iframe|<video/);
+  assert.doesNotMatch(main, /<iframe\b|<video\b/);
+
+  const detail = main.slice(main.indexOf(cover) + cover.length);
+  assert.match(detail, /href="https:\/\/imnews\.imbc\.com\/replay\/2026\/nwdesk\/article\/6851406_37004\.html"/);
+  const text = detail.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(text, /서울시\s*[‘“「『"'’]?\s*한지붕세대공감/);
+  assert.match(text, /김현수/);
+  const metrics = [...detail.matchAll(/<section\b[\s\S]*?<\/section>/g)]
+    .map(match => match[0].replace(/<[^>]+>/g, " ").replace(/\s+/g, " "))
+    .find(section => /55\s*가구/.test(section));
+  assert.ok(metrics, "the organization profile should identify the number of households");
+  assert.match(metrics, /2026년\s*9월\s*기준/);
+  for (const href of ["/how-it-works/", "/consultation/", "/#rent-faq"]) {
+    assert.ok(detail.includes(`href="${href}"`), `missing About page destination: ${href}`);
+  }
 });
 
 test("dedicated diagnosis page preserves the existing required information and explicit consent", async () => {
