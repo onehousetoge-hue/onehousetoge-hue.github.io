@@ -154,25 +154,37 @@ export function createRoomAssistant(fetchImpl = fetch) {
     try { turn = await readTurn(request); } catch { /* Malformed input. */ }
     if (!turn) return json({ error: "invalid_turn" }, 400);
     if (roomChatPrivate(turn.message)) return json({ error: "private_details" }, 422);
-    let budget, reservation;
+    let budget, reservation, stage = "rate_limit";
     try {
-      if (!env.OPENAI_API_KEY) return json({ error: "unavailable" }, 503);
+      if (!env.OPENAI_API_KEY) {
+        console.warn("room_ai", "missing_openai_key");
+        return json({ error: "unavailable" }, 503);
+      }
       const client = request.headers.get("cf-connecting-ip") || "unknown";
       if (!(await env.ROOM_RATE.limit({ key: client })).success) return json({ error: "limit" }, 429);
+      stage = "prepare";
       const prepared = prepareOpenAIRequest(instruction + " " + clarification, turn);
+      stage = "reservation_unavailable";
       budget = env.ROOM_BUDGET.get(env.ROOM_BUDGET.idFromName("room-registration"));
       reservation = await budget.fetch("https://budget/reserve", { method: "POST",
         headers: { "x-reservation-micros": String(prepared.reservationMicros) } });
       if (reservation.status !== 204) {
         if (reservation.status === 429) {
           const reason = (await reservation.json()).error;
-          if (["daily_limit", "monthly_budget", "free_credit_exhausted"].includes(reason)) return json({ error: reason }, 429);
+          if (["daily_limit", "monthly_budget", "free_credit_exhausted"].includes(reason)) {
+            console.warn("room_ai", "reservation_denied", reason);
+            return json({ error: reason }, 429);
+          }
         }
+        console.warn("room_ai", "reservation_unavailable");
         return json({ error: "unavailable" }, 503);
       }
+      stage = "upstream";
       const result = await runOpenAIRequest(prepared, env.OPENAI_API_KEY, { fetchImpl, signal: request.signal });
+      stage = "room_fields";
       return json({ source: "llm", model, ...modelUpdates(result, turn.message, turn.focus) });
     } catch (error) {
+      if (stage !== "upstream" || !error?.code) console.warn("room_ai", stage);
       if (error.code === "credit_exhausted" && reservation?.status === 204) {
         await budget.fetch("https://budget/exhaust", { method: "POST", headers: {
           "x-room-grant-start": reservation.headers.get("x-room-grant-start") || "",

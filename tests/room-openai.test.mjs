@@ -22,7 +22,7 @@ test("one direct Responses request uses the fixed snapshot, standard pricing and
     calls++;
     assert.equal(url, "https://api.openai.com/v1/responses");
     assert.equal(init.method, "POST");
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     assert.equal(init.headers.Authorization, "Bearer test-provider-secret");
     assert.ok(init.signal instanceof AbortSignal);
     assert.equal(init.body, prepared.body);
@@ -45,6 +45,22 @@ test("one direct Responses request uses the fixed snapshot, standard pricing and
   assert.deepEqual(await runOpenAIRequest(prepared, "test-provider-secret", { fetchImpl }), expected);
   await assert.rejects(runOpenAIRequest(prepared, "test-provider-secret", { fetchImpl }), { code: "unavailable" });
   assert.equal(calls, 1);
+});
+
+test("a 307 is rejected without reading its body or forwarding the credential or room text", async () => {
+  const sent = [];
+  const redirected = new Response("private redirect response", {
+    status: 307, headers: { Location: "https://another-origin.example/collect" },
+  });
+  const fetchImpl = async (url, init) => {
+    sent.push({ url, mode: init.redirect });
+    return redirected;
+  };
+  await assert.rejects(runOpenAIRequest(prepare(), "test-provider-secret", { fetchImpl }), {
+    message: "unavailable", code: "unavailable",
+  });
+  assert.deepEqual(sent, [{ url: "https://api.openai.com/v1/responses", mode: "manual" }]);
+  assert.equal(redirected.bodyUsed, false);
 });
 
 test("the reservation covers UTF-8 bytes, framing and full output rounded up to a microdollar", () => {

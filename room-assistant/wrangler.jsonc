@@ -3,6 +3,7 @@
   "main": "worker.mjs",
   "compatibility_date": "2026-05-01",
   "workers_dev": true,
+  "keep_vars": true,
   "preview_urls": false,
   "ratelimits": [
     { "name": "ROOM_RATE", "namespace_id": "7821", "simple": { "limit": 10, "period": 60 } }
