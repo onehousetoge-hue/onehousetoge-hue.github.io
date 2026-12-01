@@ -140,10 +140,10 @@ export function roomChatPrivate(text) {
 }
 // Only the private contact field receives a phone. Unclassified private
 // clauses stay on this device, including when the provider is unavailable.
-export function splitRoomPrivateInput(text) {
+export function splitRoomPrivateInput(text, { includePhones = false } = {}) {
   const original = String(text || "").normalize("NFKC").trim();
   const phones = new Set();
-  const pattern = /(?<!\d)(?:0(?:2|1[016789]|[3-6][1-5]|70)|\+82[.\s-]?(?:\(0\))?(?:2|1[016789]|[3-6][1-5]|70))[.\s)\-]*\d{3,4}[.\s-]*\d{4}(?!\d)/g;
+  const pattern = /(?<!\d)(?:0(?:2|1[016789]|[3-6][1-5]|70)|\+82[.\s-]*(?:(?:\(0\)|0)[.\s-]*)?(?:2|1[016789]|[3-6][1-5]|70))[.\s)\-]*\d{3,4}[.\s-]*\d{4}(?!\d)/g;
   const stripped = original.replace(pattern, value => {
     phones.add(value.replace(/[^+\d]/g, "").replace(/^\+820?/, "0"));
     return " ";
@@ -153,10 +153,13 @@ export function splitRoomPrivateInput(text) {
   for (let part of stripped.split(/(?<=[.!?。？！])\s+|[,;\n]+/)) {
     if (phones.size) part = part.replace(/(?:제\s*)?(?:연락처|전화\s*번호|휴대폰\s*번호|전화)(?:는|은|가|로)?\s*(?:이고|이구|이고요|입니다|이에요|예요|이요|요)?(?=\s|[.!?]|$)/g, " ");
     part = part.trim();
-    if (roomChatPrivate(part) || /\d[\s().-]*\d(?:[\s().-]*\d){6,}/.test(part)) { privateRemoved = true; continue; }
-    if (part && !/^(?:이고|입니다|이에요|예요|이요|요)?[.! ]*$/.test(part)) clean.push(part);
+    const contactEnding = /(?:끝\s*(?:네\s*|4\s*)?자리|뒷\s*(?:네\s*|4\s*)?자리|뒤\s*(?:네|4)\s*자리)\D{0,8}\d{2,4}|\d{4}(?:이|가|는|은)?\s*(?:끝|뒷)자리/.test(part);
+    if (roomChatPrivate(part) || contactEnding || /\d[\s().-]*\d(?:[\s().-]*\d){6,}/.test(part)) { privateRemoved = true; continue; }
+    if (part && !/^(?:이고|입니다|이에요|예요|이요|요)?[.! ()-]*$/.test(part)) clean.push(part);
   }
-  return { message: clean.join(" ").trim(), phone: phones.size === 1 ? [...phones][0] : "", privateRemoved };
+  const result = { message: clean.join(" ").trim(), phone: phones.size === 1 ? [...phones][0] : "", privateRemoved };
+  if (includePhones) result.phones = [...phones];
+  return result;
 }
 
 // A count of bedrooms in the dwelling is not an offer. Short counts are

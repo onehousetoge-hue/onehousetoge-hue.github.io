@@ -55,6 +55,8 @@ GA4의 유입경로 탐색에서 같은 기간에 각 안의 노출 이벤트와
 
 ### 배포 전 검사
 
+방 등록 진행은 `room_registration_start`, `room_registration_phone`, `room_registration_review`로 집계합니다. 전화번호 입력 오류는 `room_phone_error_empty`, `room_phone_error_short`, `room_phone_error_format`으로 구분합니다. GA4 탐색에서 세션 단위로 연락처 화면 → 검토, 오류 발생 → 이후 검토, 시작 → `room_registration_complete` 비율을 확인합니다. 유입은 세션 소스·매체로, 제목은 기존 `headline_view_a/b/c`를 본 세션으로 나눕니다. 각 단계는 한지붕 방문 단위로 한 번만 보내며 전화번호·끝자리·입력 원문·접수번호는 단계 이벤트에 포함하지 않습니다.
+
 두 접수용 Apps Script에는 `integrations/attribution/LeadAttribution.gs`를 함께 배포합니다. 월세 진단은 기존 19개 열 다음에, 상담은 기존 13개 열 다음에 첫 방문·전환 페이지, 본 문구, 출처, 매체, 캠페인, 캠페인 ID, 소재, 키워드, 유입 도메인을 기록합니다. 재전송 시 같은 접수번호를 조회하여 처음 저장한 값을 보존합니다.
 
 관리자 전용 Apps Script의 소스는 `integrations/admin/`에 있습니다. 이 프로젝트의 비공개 설정 `DEPLOYMENT`에는 `admin`(로그인 이메일), `property`(GA4 속성 번호), `diagnosis`와 `callback`(각각 `book` 스프레드시트 ID와 `gid` 탭 ID)을 둡니다. 관리자가 소유한 웹 앱을 ‘나만’으로 배포합니다. GA4 통계는 관리자 조회 시 10분 동안 재사용하고 접수 내역과 연락처는 요청할 때 원본 시트에서 조회합니다.

@@ -56,6 +56,15 @@
     }
     persist();
     window.hanjibungLeadVisit = {
+      markRegistrationStage(stage) {
+        if (route !== "/rooms/register/" || !["start", "phone", "review", "phone_error_empty", "phone_error_short", "phone_error_format"].includes(stage)) return false;
+        if (timedOut()) visit = newVisit();
+        const seen = Array.isArray(visit.registrationStages) ? visit.registrationStages : [];
+        const first = !seen.includes(stage);
+        if (first) visit.registrationStages = [...seen, stage];
+        persist();
+        return first;
+      },
       expose(variant) {
         if (route === "/" && /^[ABC]$/.test(variant)) {
           if (timedOut()) visit = newVisit();
@@ -65,7 +74,7 @@
       snapshot() {
         if (timedOut()) visit = newVisit();
         persist();
-        const { touched, ...record } = visit;
+        const { touched, registrationStages, ...record } = visit;
         return { ...record, conversion: route };
       },
     };

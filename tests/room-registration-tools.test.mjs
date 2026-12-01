@@ -2,6 +2,32 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { offeredRoomFacts, offlineRoomTurn, splitRoomPrivateInput } from "../src/assets/room-description.js";
 import { summarizeMarkedRooms } from "../src/assets/room-registration-tools.js";
+import { parseContactPhone, formatContactPhone } from "../src/assets/room-contact.js";
+
+test("callback editing accepts autofill and landlines while preserving the leading zero", () => {
+  for (const [text, digits, pretty] of [
+    ["+82 (0)10 0000 1234", "01000001234", "010-0000-1234"],
+    ["０１０ １２３４ １２３４", "01012341234", "010-1234-1234"],
+    ["(02) 000-1234", "020001234", "02-000-1234"],
+    ["031 000 1234", "0310001234", "031-000-1234"],
+    ["02-0000-1234", "0200001234", "02-0000-1234"],
+  ]) {
+    assert.deepEqual(parseContactPhone(text), {digits, error:""});
+    assert.equal(formatContactPhone(text), pretty);
+  }
+  for (const [text, error] of [[" ", "empty"], ["010-1234", "short"], ["010-123-1234","short"], ["010-0000-1234x","format"], ["02-00000-1234","format"]]) {
+    assert.equal(parseContactPhone(text).error, error);
+  }
+});
+
+test("masked phone choices stay on the device even when two numbers share the same ending", () => {
+  const message = "공릉동이에요, 010-0000-1234, +82 (0)10 0001 1234, 끝자리 1234예요";
+  const turn = splitRoomPrivateInput(message, {includePhones:true});
+  assert.deepEqual(turn.phones, ["01000001234", "01000011234"]);
+  assert.equal(turn.phone, "");
+  assert.equal(turn.message, "공릉동이에요");
+  assert.equal(Object.hasOwn(splitRoomPrivateInput(message), "phones"), false);
+});
 
 test("only a room actually offered by the host enters the draft", () => {
   const focus = "targetRoom";

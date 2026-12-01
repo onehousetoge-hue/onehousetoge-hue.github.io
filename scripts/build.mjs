@@ -95,7 +95,7 @@ await writeFile(path.join(out, "CNAME"), "hanjibung.kr\n", "utf8");
 await writeFile(path.join(out, ".nojekyll"), "", "utf8");
 await mkdir(path.join(out, "assets"), { recursive: true });
 const assets = [
-  "room-registration-tools.css", "room-location-search.html",
+  "room-registration-tools.css", "room-location-search.html", "room-contact.js", "room-registration-progress.js",
   "site.css", "site.js", "analytics.js", "room-check.css", "room-check.js", "rent-faq-search.js",
   "reservation.css", "service-pages.css", "about.css", "host-guide.css", "reservation.js", "diagnosis-prefill.js", "income-calculator.css",
   "about-home-640.webp", "about-home-800.webp", "about-home-1200.webp",

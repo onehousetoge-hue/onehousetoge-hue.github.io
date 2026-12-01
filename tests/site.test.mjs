@@ -325,7 +325,7 @@ test("CSS and JavaScript versions match the built bytes", async () => {
     }
   }
   for (const [file, dependencies] of [
-    ["room-registration.js", ["room-description.js", "callback.js", "inquiry.js", "room-registration-tools.js"]],
+    ["room-registration.js", ["room-description.js", "callback.js", "inquiry.js", "room-registration-tools.js", "room-contact.js", "room-registration-progress.js"]],
     ["room-registration-tools.js", ["room-description.js"]],
     ["callback.js", ["inquiry.js"]],
   ]) {

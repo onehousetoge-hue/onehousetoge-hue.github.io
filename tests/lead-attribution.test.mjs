@@ -81,6 +81,20 @@ test("a confirmed lead carries the first campaign, real exposure and safe public
   old.touched=Date.now()-31*60000;old.variant="A";store.set(key,JSON.stringify(old));
   const direct=navigate("/reservation/",store).snapshot();assert.equal(direct.variant,"");assert.equal(direct.source,"(direct)");
 });
+test("registration steps count once per visit without entering the lead payload", () => {
+  const store = new Map();
+  const form = navigate("/rooms/register/?utm_source=host", store);
+  assert.equal(form.markRegistrationStage("phone"), true);
+  assert.equal(form.markRegistrationStage("010-0000-0000"), false);
+  const resumed = navigate("/rooms/register/", store, "", "reload");
+  assert.equal(resumed.markRegistrationStage("phone"), false);
+  assert.equal(resumed.markRegistrationStage("review"), true);
+  assert.equal(Object.hasOwn(resumed.snapshot(), "registrationStages"), false);
+  assert.ok(![...store.values()].some(value => value.includes("010-0000")));
+  const fresh = navigate("/rooms/register/?utm_source=new", store);
+  assert.equal(fresh.markRegistrationStage("phone"), true);
+  assert.equal(navigate("/about/", store).markRegistrationStage("phone"), false);
+});
 test("campaign formulae and contact strings stay out of saved attribution",()=>{
   const scope=vm.createContext({});vm.runInContext(sheets,scope);
   const cells=vm.runInContext("leadCells_({landing:'/',variant:'other',source:'=SUM(5)',campaign:'a@a.kr',term:'010-1234-5678',referrer:'https://bad.test/private'},'callback')",scope);

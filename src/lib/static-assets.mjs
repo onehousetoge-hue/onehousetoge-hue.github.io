@@ -34,9 +34,9 @@ function versionImport(source, file, content = assetText(file)) {
 }
 export const registrationToolsSource = versionImport(assetText("room-registration-tools.js"), "room-description.js");
 export const registrationToolsStylesheetUrl = assetUrl("room-registration-tools.css");
-export const registrationSource = versionImport(assetText("room-registration.js"), "inquiry.js")
+const roomRegistrationImports = ["inquiry.js", "room-contact.js", "room-registration-progress.js", "room-description.js"];
+export const registrationSource = roomRegistrationImports.reduce((source, file) => versionImport(source, file), assetText("room-registration.js"))
   .replace('"./room-registration-tools.js"', JSON.stringify(assetUrl("room-registration-tools.js", registrationToolsSource).replace("/assets/", "./")))
-  .replace('"./room-description.js"', JSON.stringify(assetUrl("room-description.js").replace("/assets/", "./")))
   .replace('"./callback.js"', JSON.stringify(callbackScriptUrl.replace("/assets/", "./")));
 export const registrationScriptUrl = assetUrl("room-registration.js", registrationSource);
 export const registrationStylesheetUrl = assetUrl("room-registration.css");

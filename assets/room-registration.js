@@ -1,7 +1,9 @@
-import { offlineRoomTurn, requiredFields, roomChatPrivate, roomFields, splitRoomPrivateInput, visitAddressError } from "./room-description.js?v=b9dc2023a2e9";
+import { offlineRoomTurn, requiredFields, roomChatPrivate, roomFields, splitRoomPrivateInput, visitAddressError } from "./room-description.js?v=8e83558a0559";
 import { callbackAttempt, callbackPayload, submitCallback } from "./callback.js?v=59a081dd7c10";
 import { validateInquiryInput } from "./inquiry.js?v=4c458da5dead";
-import { mountRoomTools } from "./room-registration-tools.js?v=c1de186e6fcf";
+import { mountRoomTools } from "./room-registration-tools.js?v=5ee64f794597";
+import { formatContactPhone, parseContactPhone } from "./room-contact.js?v=6c91ed893c3b";
+import { trackRegistrationProgress } from "./room-registration-progress.js?v=573565f98348";
 
 const draftKey = "hanjibung.room-draft.v1";
 const draftAge = 7 * 24 * 60 * 60 * 1000;
@@ -13,10 +15,6 @@ function fieldError(key, value) {
   if (roomChatPrivate(value)) return "방 정보에는 동네나 방 조건만 적어주세요.";
   if (key === "rooms" && value && !/^(?:[1-9]|10)\s*(?:개|칸)?(?:\s*이상)?$/.test(value)) return "내놓을 방 개수를 1~10개 사이로 적어주세요.";
   return "";
-}
-function domesticPhone(value) {
-  const digits = value.normalize("NFKC").trim().replace(/^\+82[\s.()-]*(?:0[\s.()-]*)?/, "0").replace(/[\s.()-]/g, "");
-  return /^0\d{8,10}$/.test(digits) ? digits : "";
 }
 function localAnswer(text) {
   if (/학생|입주자|누가.*결정/.test(text) && /고르|고를|골라|결정|선택|소개서|선발/.test(text)) return "학생 소개서를 받아본 뒤, 함께 지낼지는 직접 결정하세요.";
@@ -51,25 +49,96 @@ export async function smallPhoto(file) {
 }
 
 function init(form) {
+  trackRegistrationProgress(form);
   const find = selector => form.querySelector(selector);
   const input = name => form.elements.namedItem(name);
   const entries = Object.entries(roomFields);
   const editor = find(".rr-editor"), optional = find(".rr-optional");
   const composer = find("#room-chat-line"), log = find(".rr-log"), history = find(".rr-history"), send = find("[data-send]");
   const summary = find("[data-chat-summary]"), chips = find("[data-chat-facts]"), undo = find("[data-chat-undo]");
-  const phoneCard = find("[data-phone-card]"), review = find("[data-review]"), contact = input("contact");
+  const review = find("[data-review]"), contact = input("contact");
+  const openPhone = find("[data-open-phone]"), candidatesBox = find("[data-phone-candidates]");
+  const confirmPhone = find("[data-confirm-phone]"), phoneError = find("[data-phone-error]");
+  const finalFacts = find("[data-final-facts]"), extraFacts = find("[data-extra-facts]");
   const visit = input("visitRequested"), address = input("address"), visitTime = input("visitTime");
   const retry = find("[data-retry]"), retryButton = find("[data-retry-submit]");
   const fileInput = find("#rr-photo"), preview = find("[data-photo-preview]"), erase = find("[data-erase]");
   const recent = [];
   let previous, pending, attempt, lastPrompt, toolsState, creditNotice = "", paused = false;
-  let confirmedPhone = "", candidatePhone = "", phoneShown = false, photo = "", imageVersion = 0, resizing = false, busy = false, uncertain = false, sent = false;
+  let confirmedPhone = "", phoneDraft = "", candidates = [];
+  let photo = "", imageVersion = 0, resizing = false, busy = false, uncertain = false, sent = false;
+  const session = crypto.randomUUID();
+  let view = {step:"story"}, backFocus = "", navigationPending = false;
   const status = find("[data-status]"), chatStatus = find("[data-chat-status]");
   const fields = () => Object.fromEntries(entries.map(([key]) => [key, input(key).value.trim()]));
   const missing = () => requiredFields.find(key => fieldError(key, input(key).value.trim()));
   const nextQuestion = () => fieldError("targetRoom", input("targetRoom").value.trim()) ? "targetRoom" : missing();
   const mask = number => "끝자리 " + number.slice(-4);
   const safeFields = () => Object.fromEntries(Object.entries(fields()).filter(([key, value]) => value && !fieldError(key, value)));
+  function progress(stage) {
+    form.dispatchEvent(new CustomEvent("room-registration-progress", {detail:{stage}}));
+  }
+  function applyView(next, focusKey) {
+    if (view.step === "phone") {
+      if (!confirmedPhone) phoneDraft = contact.value;
+      contact.value = "";
+    }
+    if (next.step === "review" && (missing() || !confirmedPhone)) next = {step:"story"};
+    view = next;
+    status.textContent = ""; phoneError.textContent = "";
+    contact.removeAttribute("aria-invalid");
+    if (view.step === "phone") {
+      contact.value = view.editPhone ? formatContactPhone(confirmedPhone) : phoneDraft;
+      progress("phone");
+    } else if (view.step === "review") progress("review");
+    if (view.step !== "story") editor.open = false;
+    render();
+    if (view.step === "phone") contact.focus();
+    else if (view.step === "review") (find('[data-review-field="' + (focusKey || "none") + '"]') || find("#rr-review-title")).focus();
+    else if (view.field) openEditor(view.field);
+    else (focusKey === "next" && !openPhone.hidden ? openPhone : composer).focus();
+  }
+  function setView(next, replace = false, focusKey = "") {
+    const nav = window.history;
+    const previous = replace ? nav.state?.hanjibungRoom?.previous : view.step;
+    try {
+      if (!replace && nav.state?.hanjibungRoom?.session !== session) {
+        nav.replaceState({...nav.state, hanjibungRoom:{session,next:view}}, "");
+      }
+      nav[replace ? "replaceState" : "pushState"]({...nav.state, hanjibungRoom:{session,next,previous}}, "");
+    } catch { /* Page controls also work when browser history is unavailable. */ }
+    applyView(next, focusKey);
+  }
+  function backTo(step, focusKey = "") {
+    if (navigationPending) return;
+    const entry = window.history.state?.hanjibungRoom;
+    if (entry?.session === session && entry.previous === step) {
+      backFocus = focusKey;
+      navigationPending = true;
+      window.history.back();
+    } else setView({step}, true, focusKey);
+  }
+  window.addEventListener("popstate", event => {
+    navigationPending = false;
+    const entry = event.state?.hanjibungRoom;
+    if (sent || entry?.session !== session) return;
+    if (busy || uncertain) {
+      const message = status.textContent;
+      setView({step:"review"}, true); status.textContent = message;
+      return;
+    }
+    endPending();
+    const key = backFocus || (view.editPhone ? "contact" : view.field);
+    backFocus = ""; applyView(entry.next,key);
+  });
+  function storyReady() {
+    if (pending || resizing || composer.value.trim()) {
+      status.textContent = "작성 중인 설명을 보내거나 지우고, 대화와 사진 준비가 끝난 뒤 계속해 주세요.";
+      if (composer.value.trim()) composer.focus(); else status.focus();
+      return false;
+    }
+    return true;
+  }
   function remember(role, text) {
     if (roomChatPrivate(text)) return;
     recent.push({ role, text: Array.from(text).slice(0, 150).join("") });
@@ -98,11 +167,16 @@ function init(form) {
     history.textContent = expanded ? "이전 대화 접기" : "이전 대화 보기";
     log.scrollTop = expanded ? 0 : log.scrollHeight;
   };
-  function edit(key = missing() || "location") {
+  function openEditor(key = missing() || "location") {
     endPending();
     editor.open = true;
     if (!requiredFields.includes(key)) optional.open = true;
-    input(key).focus();
+    (key === "photo" ? fileInput : input(key)).focus();
+  }
+  function edit(key = missing() || "location") {
+    progress("start");
+    if (view.step === "review") setView({step:"story",field:key});
+    else openEditor(key);
   }
   function endPending() {
     if (pending) pending.abort();
@@ -114,13 +188,26 @@ function init(form) {
   }
   function render() {
     const data = fields(), active = Object.keys(safeFields());
+    form.closest(".rr-wrap").dataset.activeStep = view.step;
+    for (const panel of form.querySelectorAll("[data-room-step]")) panel.hidden = panel.dataset.roomStep !== view.step;
+    for (const step of form.closest(".rr-wrap").querySelectorAll("[data-progress-step]")) {
+      if (step.dataset.progressStep === view.step) step.setAttribute("aria-current","step");
+      else step.removeAttribute("aria-current");
+    }
     chips.replaceChildren();
-    const facts = find("[data-final-facts]");
-    facts.replaceChildren();
-    function row(label, value) {
+    finalFacts.replaceChildren(); extraFacts.replaceChildren();
+    function row(list, key, label, value) {
       const item = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
       dt.textContent = label; dd.textContent = value;
-      item.append(dt, dd); facts.append(item);
+      item.append(dt, dd);
+      if (key) {
+        const action = document.createElement("dd"), change = document.createElement("button");
+        action.className = "rr-edit-action";
+        change.type = "button"; change.dataset.reviewField = key; change.className = "rr-text";
+        change.setAttribute("aria-label",label + " 수정"); change.textContent = "수정";
+        action.append(change); item.append(action);
+      }
+      list.append(item);
     }
     for (const [key, label] of entries) {
       if (!active.includes(key)) continue;
@@ -129,32 +216,76 @@ function init(form) {
       chip.setAttribute("aria-label", label + " " + data[key] + " 수정");
       title.textContent = label; value.textContent = data[key]; chip.append(title, value); chips.append(chip);
       if (previous && Object.hasOwn(previous, key)) chip.dataset.updated = "";
-      row(label, data[key]);
+      row(requiredFields.includes(key) ? finalFacts : extraFacts, key, label, data[key]);
     }
-    if (confirmedPhone) row("연락받을 번호", mask(confirmedPhone));
-    if (photo) row("첨부한 방 사진", "1장");
+    if (confirmedPhone) row(finalFacts,"contact","연락받을 번호",mask(confirmedPhone));
+    if (photo) row(extraFacts,"photo","첨부한 방 사진","1장");
     if (visit.checked) {
-      row("방문 상담", "함께 신청");
-      if (address.value.trim()) row("방문할 주소", address.value.trim());
-      if (visitTime.value.trim()) row("방문 희망 시간", visitTime.value.trim());
+      row(extraFacts,"","방문 상담","함께 신청");
+      if (address.value.trim()) row(extraFacts,"","방문할 주소",address.value.trim());
+      if (visitTime.value.trim()) row(extraFacts,"","방문 희망 시간",visitTime.value.trim());
     }
+    find("[data-review-more]").hidden = !extraFacts.children.length;
     summary.hidden = !active.length;
     undo.hidden = !previous;
     find("[data-draft-tools]").hidden = !active.length && erase.hidden;
     find("[data-paused]").hidden = !paused;
-    if ((!paused && !missing()) || candidatePhone || confirmedPhone) phoneShown = true;
-    phoneCard.hidden = !phoneShown;
-    find("[data-phone-entry]").hidden = Boolean(confirmedPhone);
-    find("[data-phone-verified]").hidden = !confirmedPhone;
-    find("[data-masked-phone]").textContent = confirmedPhone ? "연락받을 번호 · " + mask(confirmedPhone) : "";
-    contact.placeholder = candidatePhone ? mask(candidatePhone) + " 번호" : "010-0000-0000";
-    find("[data-confirm-phone]").textContent = candidatePhone && !contact.value ? mask(candidatePhone) + " 확인" : "번호 확인";
-    review.hidden = Boolean(missing() || !confirmedPhone || paused);
+    openPhone.hidden = Boolean(paused || missing() || candidates.length || view.field || editor.open);
+    openPhone.disabled = Boolean(pending);
+    openPhone.textContent = confirmedPhone ? "신청 내용 확인하기" : "연락처 입력하기";
+    find("[data-phone-summary]").textContent = [data.location, data.targetRoom].filter(Boolean).join(" · ");
+    find("[data-phone-cancel]").hidden = !view.editPhone;
+    find("[data-phone-back]").hidden = Boolean(view.editPhone);
+    confirmPhone.textContent = view.editPhone ? "변경한 번호 사용" : missing() ? "이 번호로 계속하기" : "신청 내용 확인하기";
+    find("[data-manual-done]").textContent = view.field ? "수정한 내용 확인" : "방 정보 확인";
+    find("[data-edit]").setAttribute("aria-expanded",String(editor.open));
+    candidatesBox.hidden = !candidates.length || paused || editor.open;
+    for (const button of candidatesBox.querySelectorAll("button")) button.disabled = Boolean(pending);
     const tools = { location: data.location, targetRoom: data.targetRoom, rooms: data.rooms };
     const snapshot = JSON.stringify(tools);
     if (toolsState !== snapshot) {
       toolsState = snapshot;
       form.dispatchEvent(new CustomEvent("room-draft-change", { detail: tools }));
+    }
+  }
+  function showCandidates(phones) {
+    candidates = [...new Set(phones)];
+    candidatesBox.replaceChildren();
+    if (!candidates.length) return;
+    const endings = candidates.map(number => number.slice(-4));
+    const ambiguous = new Set(endings).size !== endings.length;
+    const question = document.createElement("p");
+    question.textContent = ambiguous ? "끝자리가 같은 번호가 있어요. 연락받을 번호 한 개를 직접 입력해 주세요." :
+      candidates.length === 1 ? mask(candidates[0]) + "인 번호로 연락드릴까요?" : "어느 번호로 연락드릴까요?";
+    candidatesBox.append(question);
+    function choice(text, handler) {
+      const button = document.createElement("button"); button.type = "button";
+      button.className = "rr-action"; button.textContent = text; button.onclick = handler;
+      candidatesBox.append(button);
+    }
+    if (!ambiguous) for (const number of candidates) {
+      choice(candidates.length === 1 ? "이 번호 사용" : mask(number) + " 사용", () => {
+        if (!storyReady()) return;
+        progress("phone"); acceptNumber(number);
+      });
+    }
+    choice(ambiguous ? "연락처 직접 입력" : "다른 번호 입력", () => {
+      if (storyReady()) setView({step:"phone"});
+    });
+    if (confirmedPhone && !candidates.includes(confirmedPhone)) {
+      choice("기존 번호 유지", () => { if (storyReady()) acceptNumber(confirmedPhone); });
+    }
+  }
+  function acceptNumber(number) {
+    if (number !== confirmedPhone) input("consent").checked = false;
+    confirmedPhone = number; phoneDraft = ""; contact.value = ""; showCandidates([]);
+    if (!missing()) {
+      if (view.editPhone) backTo("review","contact");
+      else setView({step:"review"}, view.step === "phone");
+    } else {
+      chatStatus.textContent = mask(number) + "인 번호를 사용할게요. 방 이야기를 이어가 주세요.";
+      if (view.step === "phone") backTo("story");
+      else { render(); composer.focus(); }
     }
   }
   function patch(values) {
@@ -182,24 +313,29 @@ function init(form) {
     if (pending || busy || uncertain || sent) return;
     const raw = composer.value.trim();
     if (!raw) { composer.focus(); return; }
-    const { message, phone, privateRemoved } = splitRoomPrivateInput(raw);
+    progress("start");
+    const { message, phones, privateRemoved } = splitRoomPrivateInput(raw,{includePhones:true});
     const text = message && !roomChatPrivate(message) ? message : "";
     const knownAnswer = localAnswer(raw);
     let note = "";
-    const newPhone = domesticPhone(phone || "");
-    if (newPhone && newPhone !== confirmedPhone) {
-      candidatePhone = newPhone; confirmedPhone = ""; contact.value = ""; input("consent").checked = false; phoneShown = true;
-      note = "연락받을 번호는 아래에서 끝자리를 확인해 주세요.";
-    } else if (privateRemoved && !newPhone) note = "개인정보를 제외하고 방 이야기를 이어갈게요.";
+    const numbers = phones.map(number => parseContactPhone(number).digits).filter(Boolean);
+    if (numbers.length) showCandidates(numbers);
+    else if (privateRemoved) note = "개인정보를 제외하고 방 이야기를 이어갈게요.";
     composer.value = ""; status.textContent = ""; chatStatus.textContent = "";
-    if (!text) { bubble(knownAnswer || note || "동네나 내놓을 방을 알려주세요."); render(); if (newPhone) find("[data-confirm-phone]").focus(); return; }
+    if (!text) {
+      bubble(knownAnswer || note || (numbers.length ? "" : "동네나 내놓을 방을 알려주세요."));
+      render(); if (numbers.length) candidatesBox.querySelector("button")?.focus();
+      return;
+    }
     if (/^(?:일단\s*)?(?:임시\s*저장|저장)(?:해\s*(?:줘|주세요))?[.! ]*$/.test(text)) { find("[data-save]").click(); return; }
     if (/^(?:(?:오늘은|여기서|이번엔)\s*)?(?:그만|중단|나중에\s*(?:할게요|할래요|이어갈게요))(?:할게요|할래요)?[.! ]*$/.test(text)) {
       paused = true; bubble(text,"user"); bubble("여기서 멈출게요. 방 정보는 이 화면에 남아 있어요."); render(); return;
     }
     if (/^(?:이\s*내용으로\s*)?(?:신청|등록)(?:할게요|해\s*(?:줘|주세요))?[.! ]*$/.test(text)) {
       paused = false; render();
-      if (missing()) edit(); else if (!confirmedPhone) find("[data-confirm-phone]").focus(); else find("#rr-review-title").focus();
+      if (missing()) edit();
+      else if (candidates.length) candidatesBox.querySelector("button")?.focus();
+      else openPhone.click();
       return;
     }
     if (/^(?:주소|위치|동네)\s*검색(?:하기)?[.! ]*$/.test(text) ||
@@ -214,6 +350,8 @@ function init(form) {
     const userBubble = bubble(text,"user",false); render();
     let updates, reply = "", action = "", nextField, fallback = false;
     const controller = new AbortController(); pending = controller;
+    openPhone.disabled = true;
+    for (const button of candidatesBox.querySelectorAll("button")) button.disabled = true;
     send.disabled = true; composer.readOnly = true;
     log.setAttribute("aria-busy", "true");
     const timer = setTimeout(() => controller.abort(), 18000);
@@ -255,10 +393,10 @@ function init(form) {
         }
       }
       const reason = creditNotice || (error.message === "LIMIT" ? "AI 이용이 잠시 제한됐어요." : "AI에 연결할 수 없어요.");
-      note = [note, reason + " 기기에서 계속 작성하거나 ‘직접 입력’을 이용해 주세요."].filter(Boolean).join(" ");
+      note = [note, reason + " 기기에서 계속 작성하거나 ‘항목으로 입력’을 이용해 주세요."].filter(Boolean).join(" ");
     } finally {
       clearTimeout(timer);
-      if (pending === controller) { endPending(); chatStatus.textContent = note; }
+      if (pending === controller) { endPending(); chatStatus.textContent = note; render(); }
     }
     remember("user", text);
     const changes = patch(updates);
@@ -270,10 +408,10 @@ function init(form) {
       const next = nextField === undefined ? nextQuestion() : nextField;
       const prompt = Object.hasOwn(prompts,next) && fieldError(next,input(next).value.trim()) ? followUp(next) : "";
       const acknowledgement = changes.length ? changes.map(key => roomFields[key] + " " + (input(key).value || "미정")).join(", ") + "으로 적었어요." : "";
-      reply = [acknowledgement, prompt].filter(Boolean).join(" ") || (missing() ? "아래 ‘직접 입력’에서 방 정보를 적거나 궁금한 점을 물어보세요." : "지금까지 적은 내용을 아래에서 확인해 주세요.");
+      reply = [acknowledgement, prompt].filter(Boolean).join(" ") || (missing() ? "‘항목으로 입력’에서 방 정보를 적거나 궁금한 점을 물어보세요." : "지금까지 적은 내용을 아래에서 확인해 주세요.");
     }
     if (log.lastElementChild?.previousElementSibling?.textContent === reply && !changes.length) {
-      reply = "아래 ‘직접 입력’에서 원하는 항목만 골라 적어도 돼요.";
+      reply = "‘항목으로 입력’에서 원하는 항목만 골라 적어도 돼요.";
     }
     bubble(reply);
     if (knownAnswer.includes("월세 진단") && !log.lastElementChild.querySelector("a")) {
@@ -282,12 +420,33 @@ function init(form) {
     if (paused) find("[data-resume]").focus();
   }
   chips.onclick = event => { const chip = event.target.closest("[data-field]"); if (chip) edit(chip.dataset.field); };
-  find("[data-edit]").onclick = () => edit();
-  find("[data-review-edit]").onclick = () => edit("location");
+  find("[data-edit]").onclick = () => { if (editor.open) closeEditor(); else edit(); };
+  function closeEditor() {
+    editor.open = false;
+    if (view.field) setView({step:"story"},true);
+    else { render(); composer.focus(); }
+  }
+  editor.addEventListener("toggle", () => { if (view.step === "story") render(); });
+  find("[data-manual-close]").onclick = closeEditor;
+  form.addEventListener("click", event => {
+    const key = event.target.closest("[data-review-field]")?.dataset.reviewField;
+    if (!key || view.step !== "review" || busy || uncertain) return;
+    if (key === "contact") setView({step:"phone",editPhone:true});
+    else edit(key);
+  });
+  openPhone.onclick = () => {
+    if (!storyReady() || !validateFields()) return;
+    setView({step:confirmedPhone ? "review" : "phone"});
+  };
+  find("[data-phone-back]").onclick = () => backTo("story","next");
+  find("[data-phone-cancel]").onclick = () => backTo("review","contact");
+  find("[data-review-back]").onclick = () => backTo("story","next");
   find("[data-manual-done]").onclick = () => {
-    if (!validateFields()) return;
-    editor.open = false; paused = false; render();
-    (confirmedPhone ? find("#rr-review-title") : contact).focus();
+    if (!validateFields() || !storyReady()) return;
+    editor.open = false; paused = false;
+    if (view.field && confirmedPhone) backTo("review",view.field);
+    else if (candidates.length) { render(); candidatesBox.querySelector("button")?.focus(); }
+    else { render(); openPhone.focus(); }
   };
   undo.onclick = () => {
     if (!previous || busy) return;
@@ -298,6 +457,7 @@ function init(form) {
   };
   form.addEventListener("room-tools-update", event => {
     if (busy || uncertain || sent) return;
+    progress("start");
     const {location,targetRoom,rooms} = event.detail || {};
     endPending(); patch({location,targetRoom,rooms}); paused = false; render();
   });
@@ -306,17 +466,18 @@ function init(form) {
   composer.addEventListener("keydown", event => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); addText(); }
   });
-  const confirmPhone = find("[data-confirm-phone]"), phoneError = find("[data-phone-error]");
   confirmPhone.onclick = () => {
-    const number = domesticPhone(contact.value || candidatePhone);
-    if (!number) { phoneError.textContent = "지역번호나 010을 포함한 전화번호를 확인해 주세요."; contact.setAttribute("aria-invalid","true"); contact.focus(); return; }
-    confirmedPhone = number; candidatePhone = ""; contact.value = ""; phoneError.textContent = "";
-    contact.removeAttribute("aria-invalid"); input("consent").checked = false;
-    render(); (review.hidden ? find("[data-edit-phone]") : find("#rr-review-title")).focus();
+    const {digits,error} = parseContactPhone(contact.value);
+    if (error) {
+      const messages = {empty:"연락받을 전화번호를 입력해 주세요.", short:"번호가 짧아요. 빠진 숫자가 있는지 확인해 주세요.", format:"지역번호나 010을 포함한 전화번호를 확인해 주세요."};
+      progress("phone_error_" + error);
+      phoneError.textContent = messages[error]; contact.setAttribute("aria-invalid","true"); contact.focus(); return;
+    }
+    acceptNumber(digits);
   };
-  find("[data-edit-phone]").onclick = () => {
-    candidatePhone = confirmedPhone; confirmedPhone = ""; input("consent").checked = false; render(); contact.focus();
-  };
+  contact.addEventListener("blur", () => {
+    if (!parseContactPhone(contact.value).error) contact.value = formatContactPhone(contact.value);
+  });
   form.addEventListener("keydown", event => {
     if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.target.tagName !== "INPUT" || !["text","tel"].includes(event.target.type)) return;
     event.preventDefault();
@@ -335,7 +496,9 @@ function init(form) {
       return;
     }
     if (field === address || field === visitTime) { field.setCustomValidity(""); input("consent").checked = false; render(); return; }
+    if (field === input("name")) { input("consent").checked = false; return; }
     if (Object.hasOwn(roomFields, field.name)) {
+      progress("start");
       endPending(); previous = undefined; lastPrompt = undefined; input("consent").checked = false;
       field.setCustomValidity(""); render();
     }
@@ -351,11 +514,14 @@ function init(form) {
     try {
       const jpeg = await smallPhoto(file);
       if (imageVersion !== version) return;
+      if (jpeg !== photo) input("consent").checked = false;
       photo = jpeg; preview.querySelector("img").src = jpeg; preview.hidden = false; status.textContent = "";
     } catch(error) { if (imageVersion === version) { fileInput.value = ""; status.textContent = error.message; } }
     finally { if (imageVersion === version) { resizing = false; render(); } }
   };
-  find("[data-remove-photo]").onclick = () => { clearPhoto(); render(); status.textContent = "방 사진을 뺐어요."; };
+  find("[data-remove-photo]").onclick = () => {
+    input("consent").checked = false; clearPhoto(); render(); status.textContent = "방 사진을 뺐어요.";
+  };
   find("[data-save]").onclick = () => {
     const data = safeFields();
     if (!Object.keys(data).length) return;
@@ -400,11 +566,26 @@ function init(form) {
     busy = true; form.setAttribute("aria-busy","true"); form.querySelector("fieldset").disabled = true; status.textContent = "신청을 접수하고 있어요.";
     try {
       const receipt = await submitCallback(form.dataset.endpoint, attempt);
-      sent = true; attempt = undefined; confirmedPhone = ""; candidatePhone = ""; recent.length = 0;
+      const ending = mask(confirmedPhone);
+      sent = true; attempt = undefined; confirmedPhone = ""; phoneDraft = ""; contact.value = "";
+      showCandidates([]); recent.length = 0;
       try { localStorage.removeItem(draftKey); } catch { /* Optional device storage. */ }
       form.reset(); clearPhoto(); log.replaceChildren(); form.hidden = true;
       const success = document.querySelector("[data-success]"); success.hidden = false;
-      success.querySelector("[data-receipt]").textContent = "접수번호 " + receipt.requestId; success.querySelector("h2").focus();
+      success.querySelector("[data-receipt]").textContent = receipt.requestId;
+      success.querySelector("[data-receipt-contact]").textContent = "한지붕 매니저가 " + ending + "인 번호로 연락드려요.";
+      success.querySelector("[data-copy-receipt]").onclick = async () => {
+        const feedback = success.querySelector("[data-copy-status]");
+        try {
+          await navigator.clipboard.writeText(receipt.requestId);
+          feedback.textContent = "접수번호를 복사했어요.";
+        } catch {
+          const range = document.createRange(); range.selectNodeContents(success.querySelector("[data-receipt]"));
+          const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+          feedback.textContent = "접수번호를 선택했어요. 복사 메뉴를 이용해 주세요.";
+        }
+      };
+      success.querySelector("h2").focus();
     } catch (error) {
       uncertain = !["INVALID","SENSITIVE"].includes(error.message);
       retry.hidden = !uncertain;

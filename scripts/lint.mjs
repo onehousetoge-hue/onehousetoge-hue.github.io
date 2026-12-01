@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const files = [
-  "src/assets/room-registration-tools.js", "src/assets/room-registration-tools.css", "src/assets/room-location-search.html",
+  "src/assets/room-registration-tools.js", "src/assets/room-registration-tools.css", "src/assets/room-location-search.html", "src/assets/room-contact.js", "src/assets/room-registration-progress.js",
   "src/config/inquiries.mjs", "src/config/page-dates.mjs", "src/assets/inquiry.js",
   "integrations/inquiries/Code.gs", "scripts/crawl.mjs", "src/config/site.mjs",
   "src/lib/static-assets.mjs", "src/lib/room-check-page.mjs", "src/lib/reservation-page.mjs",

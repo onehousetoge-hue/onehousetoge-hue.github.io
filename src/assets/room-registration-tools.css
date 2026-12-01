@@ -1,5 +1,7 @@
 .registration-tools { margin-top:10px; color:#26334b; font:inherit; }
 .registration-tools [hidden] { display:none !important; }
+.registration-tools .room-tool-drawer > summary { width:max-content; max-width:100%; min-height:44px; padding:9px 2px; font-size:15px; font-weight:600; color:#3b5b79; }
+.room-tool-drawer[open] { padding-bottom:6px; }
 .room-tool-buttons { display:flex; flex-wrap:wrap; gap:.45rem; }
 .registration-tools button, .registration-tools input { font:inherit; color:inherit; }
 .registration-tools button { background:#fff; border:1px solid #c8d2e2; border-radius:.7rem; min-height:44px; padding:.45rem .8rem; cursor:pointer; }

@@ -199,6 +199,23 @@ test('the two intake forms have distinct fields and the existing diagnosis keeps
   assert.equal(destination,'https://hanjibung.kr/consultation/?utm_source=naver#quick-consultation');
 });
 
+test('room registration has one explicit submission after the accessible phone and review steps', async () => {
+  const html = await readFile(new URL('../dist/rooms/register/index.html', import.meta.url), 'utf8');
+  const panels = [...html.matchAll(/<section\b([^>]*\bdata-room-step="([^"]+)"[^>]*)>([\s\S]*?)<\/section>/g)];
+  assert.deepEqual(panels.map(panel => panel[2]), ['story', 'phone', 'review']);
+  for (const [index, [, attributes, , body]] of panels.entries()) {
+    assert.equal(/\bhidden\b/.test(attributes), index > 0);
+    const label = attributes.match(/aria-labelledby="([^"]+)"/)[1];
+    assert.ok(body.includes('id="' + label + '"'));
+    assert.equal((body.match(/type="submit"/g) || []).length, index === 2 ? 1 : 0);
+  }
+  const phone = panels[1][3];
+  assert.match(phone, /<label for="rr-contact">/);
+  const numberInput = phone.match(/<input\b[^>]*\bname="contact"[^>]*>/)[0];
+  for (const attribute of ['type="tel"', 'inputmode="tel"', 'autocomplete="tel"']) assert.ok(numberInput.includes(attribute));
+  assert.match(panels[2][3], /name="consent"[^>]*required/);
+});
+
 test('registration accepts room details in the existing sheet contract and measures a separate confirmed event',async(t)=>{
   const form={...values,location:'공릉동',rooms:'1개',availability:'일정 협의'};
   const data=callbackPayload(form,id,inquiries.consentVersion,true);

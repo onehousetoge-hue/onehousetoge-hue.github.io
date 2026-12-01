@@ -1,4 +1,4 @@
-import { roomChatPrivate } from "./room-description.js?v=b9dc2023a2e9";
+import { roomChatPrivate } from "./room-description.js?v=8e83558a0559";
 
 const locationLimit = 45;
 export function validRoomLabel(value, limit = 80) {
@@ -18,15 +18,17 @@ export function mountRoomTools(form) {
   const root = form.querySelector("[data-room-tools]");
   if (!root) return;
   root.classList.add("registration-tools");
-  root.innerHTML = `<div class="room-tool-buttons"><button type="button" data-open="location" aria-expanded="false">위치 검색</button><button type="button" data-open="floorplan" aria-expanded="false">내 도면에서 방 고르기</button></div>
-    <section data-panel="location" hidden><h3>어느 동네에 있는 집인가요?</h3><div data-search></div><p>검색이 어려우면 동네나 단지 이름을 직접 적어 주세요.</p>
+  root.innerHTML = `<details class="room-tool-drawer"><summary>다른 방법</summary>
+    <div class="room-tool-buttons"><button type="button" data-open="location" aria-expanded="false" aria-controls="rr-location-tool">동네 검색</button><button type="button" data-open="floorplan" aria-expanded="false" aria-controls="rr-floorplan-tool">내 도면에서 방 고르기</button></div>
+    <section data-panel="location" id="rr-location-tool" hidden><h3>어느 동네에 있는 집인가요?</h3><div data-search></div><p>동네나 단지 이름을 직접 적어도 돼요.</p>
       <label>동네 또는 단지<input data-place maxlength="${locationLimit}" autocomplete="off" placeholder="예: 서울 노원구 공릉동"></label><p role="status" data-place-status></p><button type="button" data-use-place>이 위치로 확인</button></section>
-    <section data-panel="floorplan" hidden><h3>내놓을 방을 골라 주세요</h3><p>우리 집 도면을 올리고 방을 눌러 이름을 붙여 주세요. 도면은 이 기기에서만 열립니다.</p>
+    <section data-panel="floorplan" id="rr-floorplan-tool" hidden><h3>내놓을 방을 골라 주세요</h3><p>우리 집 도면을 올리고 방을 눌러 이름을 붙여 주세요. 도면은 이 기기에서만 열립니다.</p>
       <label>우리 집 도면<input data-plan type="file" accept="image/jpeg,image/png,image/webp"></label>
       <div data-plan-editor hidden><button type="button" data-zoom aria-pressed="false">도면 확대</button><p id="room-plan-keys">방을 누르거나, 도면에서 방향키로 자리를 옮긴 뒤 Enter를 눌러 주세요.</p><div class="room-diagram-scroll"><div class="room-diagram" data-diagram tabindex="0" role="group" aria-label="도면에서 방 위치 선택" aria-describedby="room-plan-keys"><img alt="집주인이 선택한 우리 집 도면"><div data-pins></div><span class="room-plan-cursor" data-plan-cursor hidden aria-hidden="true">＋</span></div></div></div>
       <label>방 이름<input data-label maxlength="40" placeholder="예: 현관 옆 작은방"></label><button type="button" data-add>방 목록에 추가</button>
-      <ol data-list aria-label="선택한 방"></ol><p role="status" data-plan-status></p><button type="button" data-use-rooms disabled>선택한 방으로 확인</button></section>`;
+      <ol data-list aria-label="선택한 방"></ol><p role="status" data-plan-status></p><button type="button" data-use-rooms disabled>선택한 방으로 확인</button></section></details>`;
   const find = selector => root.querySelector(selector);
+  const drawer = find(".room-tool-drawer");
   const place = find("[data-place]"), placeStatus = find("[data-place-status]");
   const plan = find("[data-plan]"), diagram = find("[data-diagram]"), img = diagram.querySelector("img");
   const editor = find("[data-plan-editor]"), label = find("[data-label]"), notice = find("[data-plan-status]");
@@ -37,6 +39,7 @@ export function mountRoomTools(form) {
   const update = detail => form.dispatchEvent(new CustomEvent("room-tools-update", { detail }));
   function open(tool) {
     if (!["location","floorplan",""].includes(tool)) return;
+    if (tool) drawer.open = true;
     for (const panel of root.querySelectorAll("[data-panel]")) panel.hidden = panel.dataset.panel !== tool;
     for (const button of root.querySelectorAll("[data-open]")) button.setAttribute("aria-expanded", String(button.dataset.open === tool));
     if (tool === "location" && !frame && lookupUrl.protocol === "https:" && lookupUrl.origin !== location.origin) {
@@ -65,7 +68,7 @@ export function mountRoomTools(form) {
   });
   find("[data-use-place]").addEventListener("click", () => {
     if (!validRoomLabel(place.value, locationLimit)) { placeStatus.textContent = "동네나 단지 이름을 2~45자로 적어 주세요."; place.focus(); return; }
-    update({location:place.value.trim()}); open(""); find('[data-open="location"]').focus();
+    update({location:place.value.trim()}); closeDrawer();
   });
   function renderMarks() {
     const pins = find("[data-pins]"), list = find("[data-list]");
@@ -149,8 +152,11 @@ export function mountRoomTools(form) {
   place.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); find("[data-use-place]").click(); } });
   useRooms.addEventListener("click", () => {
     const result = summarizeMarkedRooms(marks); if (!result) return;
-    accepted = result.targetRoom; update(result); open(""); find('[data-open="floorplan"]').focus();
+    accepted = result.targetRoom; update(result); closeDrawer();
   });
-  form.addEventListener("reset", () => { clearPlan(); open(""); });
+  function closeDrawer() {
+    open(""); drawer.open = false; drawer.querySelector("summary").focus();
+  }
+  form.addEventListener("reset", () => { clearPlan(); open(""); drawer.open = false; });
   window.addEventListener("pagehide", e => { if (!e.persisted) clearPlan(); });
 }
