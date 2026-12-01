@@ -1,0 +1,24 @@
+.registration-tools { margin-top:10px; color:#26334b; font:inherit; }
+.registration-tools [hidden] { display:none !important; }
+.room-tool-buttons { display:flex; flex-wrap:wrap; gap:.45rem; }
+.registration-tools button, .registration-tools input { font:inherit; color:inherit; }
+.registration-tools button { background:#fff; border:1px solid #c8d2e2; border-radius:.7rem; min-height:44px; padding:.45rem .8rem; cursor:pointer; }
+.registration-tools button:hover, .registration-tools button[aria-expanded=true] { background:#f0f5ff; border-color:#7498db; }
+.registration-tools button:focus-visible, .registration-tools input:focus-visible { outline:3px solid #376bc4; outline-offset:2px; }
+.registration-tools section { margin-top:.7rem; padding:clamp(.85rem,3vw,1.3rem); background:#f6f8fc; border:1px solid #dce4ef; border-radius:1rem; }
+.registration-tools h3 { font-size:1.12rem; margin:0 0 .5rem; }
+.registration-tools p { line-height:1.55; margin:.55rem 0; }
+.registration-tools p:empty { display:none; }
+.registration-tools label { display:grid; gap:.35rem; margin:.6rem 0; font-weight:650; }
+.registration-tools input { box-sizing:border-box; width:100%; min-width:0; padding:.65rem; border:1px solid #acb8cb; border-radius:.55rem; background:white; }
+.registration-tools iframe { display:block; width:100%; height:21rem; border:0; background:white; }
+.registration-tools [data-use-place], .registration-tools [data-use-rooms] { margin-top:.3rem; background:#22478c; color:white; }
+.registration-tools button:disabled { opacity:.5; cursor:default; }
+.room-diagram-scroll { margin:.5rem 0; overflow:auto; max-height:26rem; }
+.room-diagram { position:relative; width:100%; cursor:crosshair; }
+.room-diagram.is-zoomed { width:180%; }
+.room-diagram img { width:100%; height:auto; display:block; }
+.room-diagram-pin { position:absolute; transform:translate(-50%,-50%); border:2px solid white; border-radius:100%; background:#243e7a; color:white; font-weight:700; padding:.1em .45em; pointer-events:none; }
+.room-plan-cursor { position:absolute; transform:translate(-50%,-50%); display:grid; place-items:center; width:25px; height:25px; border:2px solid white; border-radius:50%; background:#203347; color:white; font-weight:750; line-height:1; pointer-events:none; }
+.registration-tools ol { padding-inline-start:1.5rem; }
+.registration-tools li + li { margin-top:.35rem; }

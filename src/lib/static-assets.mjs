@@ -14,7 +14,8 @@ export const headlineExperiment = `<script>${assetText("headline-experiment.js")
 export const stylesheetUrl = assetUrl("site.css");
 export const scriptUrl = assetUrl("site.js");
 export const analyticsScriptUrl = assetUrl("analytics.js");
-export const callbackScriptUrl = assetUrl("callback.js");
+export const callbackSource = versionImport(assetText("callback.js"), "inquiry.js");
+export const callbackScriptUrl = assetUrl("callback.js", callbackSource);
 export const roomCheckStylesheetUrl = assetUrl("room-check.css");
 export const rentFaqSearchUrl = assetUrl("rent-faq-search.js");
 export const legacyEntryScript = `<script data-legacy-entry>${assetText("room-check.js").trim()}</script>`;
@@ -28,7 +29,13 @@ export const reservationScriptUrl = assetUrl("reservation.js");
 export const aboutStylesheetUrl = assetUrl("about.css");
 export const hostGuideStylesheetUrl = assetUrl("host-guide.css");
 export const serviceStylesheetUrl = assetUrl("service-pages.css");
-export const registrationSource = assetText("room-registration.js")
+function versionImport(source, file, content = assetText(file)) {
+  return source.replace(JSON.stringify("./" + file), JSON.stringify(assetUrl(file, content).replace("/assets/", "./")));
+}
+export const registrationToolsSource = versionImport(assetText("room-registration-tools.js"), "room-description.js");
+export const registrationToolsStylesheetUrl = assetUrl("room-registration-tools.css");
+export const registrationSource = versionImport(assetText("room-registration.js"), "inquiry.js")
+  .replace('"./room-registration-tools.js"', JSON.stringify(assetUrl("room-registration-tools.js", registrationToolsSource).replace("/assets/", "./")))
   .replace('"./room-description.js"', JSON.stringify(assetUrl("room-description.js").replace("/assets/", "./")))
   .replace('"./callback.js"', JSON.stringify(callbackScriptUrl.replace("/assets/", "./")));
 export const registrationScriptUrl = assetUrl("room-registration.js", registrationSource);

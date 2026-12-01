@@ -5,7 +5,7 @@ export const pageDates = Object.freeze({
   "/about/": "2026-12-02",
   "/how-it-works/": "2026-12-01",
   "/consultation/": "2026-11-21",
-  "/rooms/register/": "2026-11-29",
+  "/rooms/register/": "2026-12-02",
   "/reservation/": "2026-11-21",
-  "/reservation/privacy/": "2026-11-29",
+  "/reservation/privacy/": "2026-12-02",
 });

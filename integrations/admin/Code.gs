@@ -44,6 +44,8 @@ function listLeads(kind, before) {
     .find(s => s.properties.sheetId === c.gid);
   const hasAttribution = tab && tab.properties.gridProperties.columnCount >= (kind === 'diagnosis' ? 29 : 23);
   if (hasAttribution) fields.push(c.attribution);
+  const topicIndex = fields.length;
+  if (kind === 'callback') fields.push(['G','G']);
   const values = Sheets.Spreadsheets.Values.batchGet(c.book,{
     ranges: fields.map(([a,b]) => range_(c,a,b,first,last)), valueRenderOption:'FORMATTED_VALUE'
   }).valueRanges.map(part => part.values || []);
@@ -51,8 +53,8 @@ function listLeads(kind, before) {
   for (let row = last; row >= first; row--) {
     const index = row-first, main = values[0][index] || [], status = (values[1][index] || [])[0] || '';
     if (!/^[\da-f]{8}-[\da-f-]{27}$/i.test(main[0] || '') || (kind === 'diagnosis' && status !== 'complete')) continue;
-    const label = (values[2][index] || [])[0] || '';
-    const m = values[4] && values[4][index] || [];
+    const label = (values[2][index] || [])[0] || values[topicIndex]?.[index]?.[0] || '';
+    const m = hasAttribution ? (values[4]?.[index] || []) : [];
     const when = /^\d{4}-\d{2}-\d{2}T.*Z$/.test(main[1]) ?
       Utilities.formatDate(new Date(main[1]),'Asia/Seoul','yyyy-MM-dd HH:mm:ss') : main[1];
     rows.push({row, id: main[0], when, label, status: status === 'complete' ? '접수 완료' : status,
@@ -80,16 +82,22 @@ function getInquiryDetail(row, id) {
   const data = Sheets.Spreadsheets.Values.batchGet(c.book,{ranges}).valueRanges;
   if (data[0].values?.[0]?.[0] !== id) throw new Error('접수 내역이 변경됐습니다. 목록을 새로 열어 주세요.');
   const [topic, message] = data[1].values?.[0] || [];
-  let photo = '';
+  let photo = '', visitDetails = [];
   if (topic === '방 등록') {
     const tab = Sheets.Spreadsheets.get(c.book,{fields:'sheets(properties(sheetId,gridProperties(columnCount)))'}).sheets.find(s => s.properties.sheetId === c.gid);
     if (tab && tab.properties.gridProperties.columnCount >= 24) {
-      const values = Sheets.Spreadsheets.Values.batchGet(c.book,{ranges:[range_(c,'X','X',1,1),range_(c,'X','X',row,row)]}).valueRanges;
-      const stored = String(values[1].values?.[0]?.[0] || '');
-      if (values[0].values?.[0]?.[0] === '방 등록 사진 (관리자 미리보기)' && stored.length <= 44000 && /^data:image\/jpeg;base64,\/9j\//.test(stored)) photo = stored;
+      const end = tab.properties.gridProperties.columnCount >= 29 ? 'AC' : 'X';
+      const values = Sheets.Spreadsheets.Values.batchGet(c.book,{ranges:[range_(c,'X',end,1,1),range_(c,'X',end,row,row)]}).valueRanges;
+      const headers = values[0].values?.[0] || [], cells = values[1].values?.[0] || [];
+      const stored = String(cells[0] || '');
+      if (headers[0] === '방 등록 사진 (관리자 미리보기)' && stored.length <= 44000 && /^data:image\/jpeg;base64,\/9j\//.test(stored)) photo = stored;
+      if (headers[3] === '방문 상담 요청' && cells[3] === '신청' && headers[4] === '방문할 상세주소' && headers[5] === '방문 희망 시간') {
+        if (cells[4]) visitDetails.push('방문할 상세주소: ' + cells[4]);
+        if (cells[5]) visitDetails.push('방문 희망 시간: ' + cells[5]);
+      }
     }
   }
-  return {topic:topic || '',message:message || '',photo};
+  return {topic:topic || '',message:[message || '', ...visitDetails].join('\n'),photo};
 }
 function table_(response) {
   const columns = (response.dimensionHeaders || []).concat(response.metricHeaders || []).map(h => h.name);

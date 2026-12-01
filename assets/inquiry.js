@@ -1,4 +1,5 @@
 const receiptKey = (kind) => `hanjibung-receipt-${kind}`;
+export const roomRegistrationVersion = '2026-12-02';
 
 // Pure validation also runs in local tests; no contact data is persisted here.
 export function validateInquiryInput(values, kind) {
@@ -7,15 +8,23 @@ export function validateInquiryInput(values, kind) {
   const organization = String(values.organization || '').trim();
   const contact = String(values.contact || '').trim();
   const message = String(values.message || '').trim();
+  const registration = kind === 'consultation' && values.topic === '방 등록' && values.consentVersion === roomRegistrationVersion;
   if (kind === 'partnership' && (!organization || organization.length > 100)) errors.organization = '기관명을 1~100자로 입력해 주세요.';
-  if (!name || name.length > 60) errors.name = '이름을 1~60자로 입력해 주세요.';
-  if (values.contactMethod === 'email') {
+  if ((!registration && !name) || name.length > 60) errors.name = '이름을 1~60자로 입력해 주세요.';
+  if (!registration && values.contactMethod === 'email') {
     if (contact.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) errors.contact = '회신받을 이메일 전체 주소를 입력해 주세요. 예: name@example.org';
   } else if (values.contactMethod !== 'phone' || !/^0\d{8,10}$/.test(contact.replace(/[ -]/g,''))) {
     errors.contact = '전화번호를 다시 확인해 주세요. 예: 010-1234-5678';
   }
   if (!values.topic) errors.topic = '문의 유형 또는 희망 프로그램을 선택해 주세요.';
-  if (message.length < 5 || message.length > 1000) errors.message = '궁금한 내용을 5~1,000자로 입력해 주세요. 공백만 입력할 수 없습니다.';
+  if (registration) {
+    const room = values.room || {};
+    const unknown = /^(?:아직\s*)?(?:미정|모르겠어요|(?:잘\s*)?몰라요|고민\s*중|나중에)(?:예요|이에요)?[.! ]*$/;
+    const missing = (value,max) => typeof value !== 'string' || !value.trim() || value.length > max || unknown.test(value.trim());
+    if (missing(room.location,45)) errors.location = '방이 있는 동네를 입력해 주세요.';
+    if (missing(room.targetRoom,80)) errors.targetRoom = '내놓을 방을 80자 이내로 알려주세요.';
+    if (values.visitRequested === true && !values.visitAddress?.trim()) errors.address = '방문할 주소를 입력해 주세요.';
+  } else if (message.length < 5 || message.length > 1000) errors.message = '궁금한 내용을 5~1,000자로 입력해 주세요. 공백만 입력할 수 없습니다.';
   if (values.consent !== true) errors.consent = '개인정보 수집·이용 안내를 확인한 뒤 동의에 체크해 주세요.';
   return errors;
 }

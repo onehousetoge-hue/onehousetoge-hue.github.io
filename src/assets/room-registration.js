@@ -1,24 +1,32 @@
-import { completeRoomTurn, correctionPatch, extractRoom, offlineRoomTurn, requiredFields, roomChatPrivate, roomFields, roomQuestions, visitAddressError } from "./room-description.js";
+import { offlineRoomTurn, requiredFields, roomChatPrivate, roomFields, splitRoomPrivateInput, visitAddressError } from "./room-description.js";
 import { callbackAttempt, callbackPayload, submitCallback } from "./callback.js";
 import { validateInquiryInput } from "./inquiry.js";
+import { mountRoomTools } from "./room-registration-tools.js";
 
 const draftKey = "hanjibung.room-draft.v1";
 const draftAge = 7 * 24 * 60 * 60 * 1000;
 const photoLimit = 44000;
-const hints = {
-  location: "예: 노원구 공릉동", rooms: "예: 방 한 개", availability: "예: 다음 달부터",
-  rent: "예: 40만 원", deposit: "예: 100만 원", fee: "예: 관리비 포함",
-  homeType: "예: 아파트", area: "예: 6평", floor: "예: 2층",
-};
-const options = { rooms: ["1개", "2개", "3개 이상"], availability: ["바로 가능", "다음 달", "일정 협의"] };
-function badRoomField(name, value) {
-  if (requiredFields.includes(name) && !value) return "필수 항목을 입력해 주세요.";
-  if (roomChatPrivate(value)) return "상세주소와 연락처는 마지막 단계의 전용 칸에 적어주세요.";
-  if (name === "location" && (/\d+\s*(?:번지|호실|호|층)|(?:로|길|동)\s*\d+(?:[-\s]|$)|\d+\s*동\s*\d+/.test(value))) return "동네나 역 이름까지만 입력해 주세요.";
-  if (name === "rooms" && !/^(?:[1-9]|10)\s*(?:개|칸)?(?:\s*이상)?$/.test(value)) return "내어줄 방 개수를 1~10개 사이로 적어 주세요.";
+const prompts = { location: "어느 동네에 있는 방인가요? 동네나 가까운 역 이름이면 돼요.", targetRoom: "그 집에서 학생에게 내놓으실 방은 어디인가요?" };
+const unknown = /^(?:아직\s*)?(?:미정|모르겠어요|(?:잘\s*)?몰라요|고민\s*중|나중에)(?:예요|이에요)?[.! ]*$/;
+function fieldError(key, value) {
+  if (requiredFields.includes(key) && (!value || unknown.test(value))) return "어느 곳인지 알아볼 수 있게 적어 주세요.";
+  if (roomChatPrivate(value)) return "방 정보에는 동네나 방 조건만 적어주세요.";
+  if (key === "rooms" && value && !/^(?:[1-9]|10)\s*(?:개|칸)?(?:\s*이상)?$/.test(value)) return "내놓을 방 개수를 1~10개 사이로 적어주세요.";
   return "";
 }
-
+function domesticPhone(value) {
+  const digits = value.normalize("NFKC").trim().replace(/^\+82[\s.()-]*(?:0[\s.()-]*)?/, "0").replace(/[\s.()-]/g, "");
+  return /^0\d{8,10}$/.test(digits) ? digits : "";
+}
+function localAnswer(text) {
+  if (/학생|입주자|누가.*결정/.test(text) && /고르|골라|결정|선택|소개서|선발/.test(text)) return "학생 소개서를 받아본 뒤, 함께 지낼지는 직접 결정하세요.";
+  if (/왜|이유|어디에|용도/.test(text) && /번호|연락|전화/.test(text)) return "매니저가 방 등록을 확인하고 연락드릴 때 사용해요.";
+  if (/사진/.test(text) && /필수|나중|없|꼭|해야/.test(text)) return "사진은 선택 사항이에요. 나중에 매니저에게 전달하셔도 돼요.";
+  if (/주소|위치|동네/.test(text) && /왜|어디까지|꼭|어디에|자세히/.test(text)) return "집이 있는 지역을 알아볼 수 있도록 동네나 가까운 역 이름만 적어주시면 돼요.";
+  if (/월세|얼마/.test(text) && /얼마|어떻게|진단/.test(text)) return "예상 월세는 한지붕의 ‘우리 집 빈 방 월세 진단’에서 확인할 수 있어요.";
+  if (/^(?:안녕(?:하세요)?|반가워요)[.! ]*$/.test(text)) return "안녕하세요. 방에 대해 편하게 이야기하거나 궁금한 점을 물어보세요.";
+  return "";
+}
 export async function smallPhoto(file) {
   if (!["image/jpeg","image/png","image/webp"].includes(file.type) || file.size > 15 * 1024 * 1024) throw Error("15MB 이하의 JPG, PNG, WebP 사진을 골라 주세요.");
   const url = URL.createObjectURL(file);
@@ -46,355 +54,371 @@ function init(form) {
   const find = selector => form.querySelector(selector);
   const input = name => form.elements.namedItem(name);
   const entries = Object.entries(roomFields);
-  const editor = find(".rr-editor"), composer = find("#room-chat-line"), log = find(".rr-log");
-  const historyButton = find(".rr-history");
-  const panels = [...form.querySelectorAll("[data-panel]")], steps = [...form.querySelectorAll(".rr-steps li")];
-  const status = find("[data-status]"), reviewButton = find("[data-review]"), chatNext = find("[data-chat-next]");
-  const fileInput = find("#rr-photo"), photoPreview = find("[data-photo-preview]"), erase = find("[data-erase]");
-  const send = find("[data-send]");
-  const summary = find("[data-chat-summary]"), chips = find("[data-chat-facts]");
-  const undo = find("[data-chat-undo]"), cancel = find("[data-cancel-correction]"), progress = find("[data-room-progress]");
-  let pendingTurn, correction, previousTurn, creditNotice = "";
-  let stage = "chat", lastQuestion, editedInDetails = false;
-  log.addEventListener("scroll", () => log.toggleAttribute("data-scrolled", log.scrollTop > 3), { passive: true });
-  historyButton.onclick = () => {
-    const expanded = log.toggleAttribute("data-expanded");
-    historyButton.setAttribute("aria-expanded", String(expanded));
-    historyButton.textContent = expanded ? "이전 대화 접기" : "이전 대화 보기";
-    log.scrollTop = expanded ? 0 : log.scrollHeight;
-  };
-  let photo = "", photoGeneration = 0, resizing = false, busy = false, complete = false, attempt;
-  function fields() { return Object.fromEntries(entries.map(([key]) => [key, input(key).value.trim()])); }
-  function firstMissing() { return requiredFields.find(key => badRoomField(key, input(key).value.trim())); }
-  function notify(text) { status.textContent = text; }
-  function bubble(text, human = false) {
+  const editor = find(".rr-editor"), optional = find(".rr-optional");
+  const composer = find("#room-chat-line"), log = find(".rr-log"), history = find(".rr-history"), send = find("[data-send]");
+  const summary = find("[data-chat-summary]"), chips = find("[data-chat-facts]"), undo = find("[data-chat-undo]");
+  const phoneCard = find("[data-phone-card]"), review = find("[data-review]"), contact = input("contact");
+  const visit = input("visitRequested"), address = input("address"), visitTime = input("visitTime");
+  const retry = find("[data-retry]"), retryButton = find("[data-retry-submit]");
+  const fileInput = find("#rr-photo"), preview = find("[data-photo-preview]"), erase = find("[data-erase]");
+  const recent = [];
+  let previous, pending, attempt, lastPrompt, toolsState, creditNotice = "", paused = false;
+  let confirmedPhone = "", candidatePhone = "", phoneShown = false, photo = "", imageVersion = 0, resizing = false, busy = false, uncertain = false, sent = false;
+  const status = find("[data-status]"), chatStatus = find("[data-chat-status]");
+  const fields = () => Object.fromEntries(entries.map(([key]) => [key, input(key).value.trim()]));
+  const missing = () => requiredFields.find(key => fieldError(key, input(key).value.trim()));
+  const nextQuestion = () => fieldError("targetRoom", input("targetRoom").value.trim()) ? "targetRoom" : missing();
+  const mask = number => "끝자리 " + number.slice(-4);
+  const safeFields = () => Object.fromEntries(Object.entries(fields()).filter(([key, value]) => value && !fieldError(key, value)));
+  function remember(role, text) {
+    if (roomChatPrivate(text)) return;
+    recent.push({ role, text: Array.from(text).slice(0, 150).join("") });
+    if (recent.length > 4) recent.shift();
+  }
+  function bubble(text, role = "assistant", keep = true) {
+    if (!text) return;
     const item = document.createElement("p");
-    item.className = human ? "rr-user" : "rr-bot";
-    historyButton.hidden = log.childElementCount < 2;
+    item.className = role === "user" ? "rr-user" : "rr-bot";
     item.textContent = text;
     log.append(item);
+    history.hidden = log.childElementCount <= 3;
     log.scrollTop = log.scrollHeight;
+    if (keep) remember(role, text);
+    return item;
   }
-  function renderFacts(target, data) {
-    if (!target) return;
-    const rows = [];
+  function followUp(key) {
+    const question = prompts[key];
+    if (!question || lastPrompt === key || paused) return "";
+    lastPrompt = key;
+    return question;
+  }
+  history.onclick = () => {
+    const expanded = log.toggleAttribute("data-expanded");
+    history.setAttribute("aria-expanded", String(expanded));
+    history.textContent = expanded ? "이전 대화 접기" : "이전 대화 보기";
+    log.scrollTop = expanded ? 0 : log.scrollHeight;
+  };
+  function edit(key = missing() || "location") {
+    endPending();
+    editor.open = true;
+    if (!requiredFields.includes(key)) optional.open = true;
+    input(key).focus();
+  }
+  function endPending() {
+    if (pending) pending.abort();
+    pending = null;
+    send.disabled = false;
+    composer.readOnly = false;
+    log.setAttribute("aria-busy", "false");
+    if (chatStatus.dataset.reading) { delete chatStatus.dataset.reading; chatStatus.textContent = ""; }
+  }
+  function render() {
+    const data = fields(), active = Object.keys(safeFields());
+    chips.replaceChildren();
+    const facts = find("[data-final-facts]");
+    facts.replaceChildren();
+    function row(label, value) {
+      const item = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = label; dd.textContent = value;
+      item.append(dt, dd); facts.append(item);
+    }
     for (const [key, label] of entries) {
-      const value = badRoomField(key, data[key]) ? "" : data[key];
-      if (!requiredFields.includes(key) && !value) continue;
-      const row = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
-      dt.textContent = label; dd.textContent = value || "입력 전";
-      if (!value) dd.dataset.empty = "";
-      row.append(dt, dd); rows.push(row);
+      if (!active.includes(key)) continue;
+      const chip = document.createElement("button"), title = document.createElement("span"), value = document.createElement("strong");
+      chip.type = "button"; chip.className = "rr-fact-chip"; chip.dataset.field = key;
+      chip.setAttribute("aria-label", label + " " + data[key] + " 수정");
+      title.textContent = label; value.textContent = data[key]; chip.append(title, value); chips.append(chip);
+      if (previous && Object.hasOwn(previous, key)) chip.dataset.updated = "";
+      row(label, data[key]);
     }
-    target.replaceChildren(...rows);
-  }
-  function renderChips(data) {
-    if (!chips) return;
-    const buttons = [];
-    for (const [key, label] of entries) {
-      if (!data[key] || badRoomField(key, data[key])) continue;
-      const button = document.createElement("button"), title = document.createElement("span"), value = document.createElement("strong");
-      button.type = "button"; button.className = "rr-fact-chip";
-      button.dataset.field = key;
-      button.setAttribute("aria-label", label + " " + data[key] + " 수정");
-      button.setAttribute("aria-pressed", String(correction === key));
-      title.textContent = label; value.textContent = data[key]; button.append(title, value);
-      buttons.push(button);
+    if (confirmedPhone) row("연락받을 번호", mask(confirmedPhone));
+    if (photo) row("첨부한 방 사진", "1장");
+    if (visit.checked) {
+      row("방문 상담", "함께 신청");
+      if (address.value.trim()) row("방문할 주소", address.value.trim());
+      if (visitTime.value.trim()) row("방문 희망 시간", visitTime.value.trim());
     }
-    chips.replaceChildren(...buttons);
-    if (summary) summary.hidden = !buttons.length && !previousTurn;
-  }
-  function refresh() {
-    const data = fields(), hasFields = Object.values(data).some(Boolean);
-    renderFacts(find("[data-facts]"), data);
-    renderFacts(find("[data-final-facts]"), data);
-    renderChips(data);
-    const missing = firstMissing(), focus = correction || missing, choices = find(".rr-choices");
-    composer.placeholder = !hasFields ? "예: 공릉동에 방 한 개가 있어요. 다음 달부터 입주할 수 있어요." : hints[focus] || "예: 월세는 40만 원이에요";
-    composer.setAttribute("aria-label", correction ? roomFields[correction] + " 수정할 내용" : "방 설명 입력");
-    chatNext.hidden = Boolean(missing || correction);
-    if (undo) undo.hidden = !previousTurn;
-    if (cancel) cancel.hidden = !correction;
-    if (progress) progress.textContent = "필수 조건 " + requiredFields.filter(key => !badRoomField(key, data[key])).length + "/" + requiredFields.length;
-    find("[data-draft-tools]").hidden = stage === "contact" || (erase.hidden && !hasFields);
-    choices.replaceChildren();
-    for (const value of options[focus] || []) {
-      const button = document.createElement("button");
-      button.type = "button"; button.textContent = value;
-      button.addEventListener("click", () => {
-        addText(value, true);
-        if (!form.contains(document.activeElement)) (choices.querySelector("button") || (chatNext.hidden ? composer : chatNext)).focus();
-      });
-      choices.append(button);
+    summary.hidden = !active.length;
+    undo.hidden = !previous;
+    find("[data-draft-tools]").hidden = !active.length && erase.hidden;
+    find("[data-paused]").hidden = !paused;
+    if ((!paused && !missing()) || candidatePhone || confirmedPhone) phoneShown = true;
+    phoneCard.hidden = !phoneShown;
+    find("[data-phone-entry]").hidden = Boolean(confirmedPhone);
+    find("[data-phone-verified]").hidden = !confirmedPhone;
+    find("[data-masked-phone]").textContent = confirmedPhone ? "연락받을 번호 · " + mask(confirmedPhone) : "";
+    contact.placeholder = candidatePhone ? mask(candidatePhone) + " 번호" : "010-0000-0000";
+    find("[data-confirm-phone]").textContent = candidatePhone && !contact.value ? mask(candidatePhone) + " 확인" : "번호 확인";
+    review.hidden = Boolean(missing() || !confirmedPhone || paused);
+    const tools = { location: data.location, targetRoom: data.targetRoom, rooms: data.rooms };
+    const snapshot = JSON.stringify(tools);
+    if (toolsState !== snapshot) {
+      toolsState = snapshot;
+      form.dispatchEvent(new CustomEvent("room-draft-change", { detail: tools }));
     }
   }
-  function ask(note = "") {
-    if (correction) { bubble(note + roomFields[correction] + "의 새 값을 알려주세요. " + hints[correction]); return; }
-    lastQuestion = firstMissing();
-    bubble(note + (roomQuestions[lastQuestion] || "기본 조건을 모두 적었어요. 방 조건을 확인하고 사진을 추가할 수 있어요."));
-  }
-  function markPending(controller) {
-    pendingTurn = controller;
-    const pending = Boolean(controller);
-    composer.readOnly = pending; send.disabled = pending; chatNext.disabled = pending;
-    find("[data-save]").disabled = pending;
-    for (const choice of find(".rr-choices").children) choice.disabled = pending;
-    if (chips) for (const chip of chips.children) chip.disabled = pending;
-    if (undo) undo.disabled = pending;
-    if (cancel) cancel.disabled = pending;
-    log.setAttribute("aria-busy", String(pending));
-    if (pending) {
-      const reading = document.createElement("p");
-      reading.className = "rr-bot rr-reading"; reading.setAttribute("aria-hidden", "true");
-      reading.textContent = "방 설명에서 조건을 찾고 있어요…";
-      log.append(reading); log.scrollTop = log.scrollHeight;
-    } else log.querySelector(".rr-reading")?.remove();
-  }
-  function showStage(name) {
-    if (pendingTurn) {
-      pendingTurn.abort(); markPending(null);
-    }
-    stage = name; notify("");
-    for (const [index, panel] of panels.entries()) {
-      const active = panel.dataset.panel === name;
-      panel.hidden = !active; panel.disabled = !active;
-      if (active) steps[index].setAttribute("aria-current", "step");
-      else steps[index].removeAttribute("aria-current");
-    }
-    refresh();
-    find('[data-panel="' + name + '"] h2').focus();
-    if (name === "chat" && (editedInDetails || lastQuestion !== firstMissing())) {
-      ask(editedInDetails ? "수정한 방 조건으로 이어갈게요. " : "");
-      editedInDetails = false;
-    }
-  }
-  function openDetails(edit = false) {
-    if (!edit && composer.value.trim()) { notify("작성한 답변을 보내거나 지운 뒤 이동해 주세요."); composer.focus(); return; }
-    showStage("details");
-    if (edit || firstMissing()) { editor.open = true; input(firstMissing() || "location").focus(); }
-  }
-  async function addText(raw, quickChoice = false) {
-    if (pendingTurn || stage !== "chat") return;
-    const text = raw.trim();
-    if (!text) { composer.focus(); return; }
-    if (roomChatPrivate(text)) {
-      composer.value = ""; notify("");
-      ask("개인정보가 있을 수 있어 이 문장은 보내지 않았어요. ");
-      composer.focus(); return;
-    }
-    if (/^(?:일단\s*)?(?:임시\s*저장|저장)(?:해\s*(?:줘|주세요|둘래|둘게))?[.! ]*$/.test(text)) {
-      composer.value = ""; find("[data-save]").click(); return;
-    }
-    if (/^(?:(?:응|네|좋아)[, ]*)?(?:(?:이|그|수정한)\s*내용(?:으로|대로)\s*)?(?:등록|신청)(?:할게요|해\s*(?:줘|주세요))?[.! ]*$/.test(text)) {
-      composer.value = ""; openDetails(); return;
-    }
-    const missing = firstMissing(), focus = correction || missing || "";
-    const previousAvailability = input("availability").value;
-    let patch, aiReply = "", notice = "";
-    const continueLocally = " 이 기기에서 계속 작성하거나 ‘직접 입력’을 선택해 주세요.";
-    if (quickChoice) {
-      patch = extractRoom(text, focus, previousAvailability);
-    } else if (creditNotice) {
-      patch = offlineRoomTurn(text, focus, previousAvailability);
-      notice = creditNotice + continueLocally;
-    } else {
-      const controller = new AbortController();
-      markPending(controller); notify("AI가 방 설명을 읽고 있어요.");
-      const timeout = setTimeout(() => controller.abort(), 18000);
-      let cancelled = false;
-      try {
-        const response = await fetch(form.dataset.assistant, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          credentials: "omit", referrerPolicy: "no-referrer", signal: controller.signal,
-          body: JSON.stringify({ message: text, focus }),
-        });
-        if (response.status === 422) {
-          if (pendingTurn !== controller) return;
-          composer.value = ""; notify(""); ask("개인정보가 있을 수 있어 이 문장은 AI에 전달하지 않았어요. "); return;
-        }
-        if (response.status === 429) {
-          const limit = await response.json().catch(() => null);
-          if (pendingTurn !== controller) return;
-          if (limit?.error === "monthly_budget") creditNotice = "이번 달 AI 이용 한도에 도달했어요.";
-          if (limit?.error === "free_credit_exhausted") creditNotice = "AI 무료 이용분을 모두 사용했어요.";
-          throw Error("LIMIT");
-        }
-        if (!response.ok) throw Error("UNAVAILABLE");
-        const result = await response.json();
-        if (result.source !== "llm" || !result.fields || typeof result.fields !== "object" || Array.isArray(result.fields)) throw Error("FORMAT");
-        patch = correction ? result.fields : completeRoomTurn(text, focus, previousAvailability, result.fields);
-        aiReply = typeof result.reply === "string" ? result.reply : "";
-      } catch (error) {
-        patch = offlineRoomTurn(text, focus, previousAvailability);
-        notice = (creditNotice || (error.message === "LIMIT" ? "AI 이용이 잠시 제한됐어요." : "AI에 연결할 수 없어요.")) + continueLocally;
-      } finally {
-        clearTimeout(timeout);
-        cancelled = pendingTurn !== controller;
-        if (!cancelled) markPending(null);
-      }
-      if (cancelled) return;
-    }
-    if (correction) patch = correctionPatch(text, correction, patch, previousAvailability);
-    let recognized = false;
+  function patch(values) {
     const before = {};
-    for (const [key, value] of Object.entries(patch)) {
+    for (const [key, value] of Object.entries(values || {})) {
       if (!Object.hasOwn(roomFields, key) || typeof value !== "string") continue;
-      if ((value && badRoomField(key, value)) || value.length > input(key).maxLength) continue;
-      if (input(key).value !== value) before[key] = input(key).value;
-      input(key).value = value; input(key).setCustomValidity("");
-      recognized = true;
+      const field = input(key);
+      const next = value.trim();
+      if ((next && fieldError(key, next)) || next.length > field.maxLength || next === field.value) continue;
+      before[key] = field.value;
+      field.value = next; field.setCustomValidity("");
     }
-    if (!recognized) {
-      notify(notice); composer.focus(); composer.select();
-      if (correction) ask("이 값을 확인하기 어려워요. ");
-      else bubble(aiReply || (missing ? roomQuestions[missing] + " (" + hints[missing] + ")" : "바꿀 조건을 아래에서 누르거나 ‘월세 40만 원’처럼 알려주세요."));
-      return;
-    }
-    const wasCorrection = Boolean(correction);
-    correction = undefined;
-    if (Object.keys(before).length) previousTurn = before;
-    composer.value = ""; notify(notice); refresh();
-    bubble(text, true);
-    ask(wasCorrection ? "수정한 조건을 반영했어요. " : "");
+    if (Object.keys(before).length) { previous = before; lastPrompt = undefined; input("consent").checked = false; }
+    return Object.keys(before);
   }
-  function validateRoom(includeMissing) {
+  function validateFields() {
     for (const [key] of entries) {
-      const target = input(key), value = target.value.trim();
-      if (!includeMissing && !value) continue;
-      const error = badRoomField(key, value);
-      if (!error) { target.setCustomValidity(""); continue; }
-      if (stage !== "details") showStage("details");
-      editor.open = true; target.setCustomValidity(error); target.focus(); target.reportValidity();
-      notify(roomFields[key] + " 항목을 확인해 주세요."); return false;
+      const field = input(key), error = fieldError(key, field.value.trim());
+      field.setCustomValidity(error);
+      if (error) { edit(key); field.reportValidity(); return false; }
     }
     return true;
   }
-  function review() {
-    if (resizing || busy || !validateRoom(true)) return;
-    showStage("contact");
+  async function addText() {
+    if (pending || busy || uncertain || sent) return;
+    const raw = composer.value.trim();
+    if (!raw) { composer.focus(); return; }
+    const { message, phone, privateRemoved } = splitRoomPrivateInput(raw);
+    const text = message && !roomChatPrivate(message) ? message : "";
+    const knownAnswer = localAnswer(raw);
+    let note = "";
+    const newPhone = domesticPhone(phone || "");
+    if (newPhone && newPhone !== confirmedPhone) {
+      candidatePhone = newPhone; confirmedPhone = ""; contact.value = ""; input("consent").checked = false; phoneShown = true;
+      note = "연락받을 번호는 아래에서 끝자리를 확인해 주세요.";
+    } else if (privateRemoved && !newPhone) note = "개인정보를 제외하고 방 이야기를 이어갈게요.";
+    composer.value = ""; status.textContent = ""; chatStatus.textContent = "";
+    if (!text) { bubble(knownAnswer || note || "동네나 내놓을 방을 알려주세요."); render(); if (newPhone) find("[data-confirm-phone]").focus(); return; }
+    if (/^(?:일단\s*)?(?:임시\s*저장|저장)(?:해\s*(?:줘|주세요))?[.! ]*$/.test(text)) { find("[data-save]").click(); return; }
+    if (/^(?:(?:오늘은|여기서|이번엔)\s*)?(?:그만|중단|나중에\s*(?:할게요|할래요|이어갈게요))(?:할게요|할래요)?[.! ]*$/.test(text)) {
+      paused = true; bubble(text,"user"); bubble("여기서 멈출게요. 방 정보는 이 화면에 남아 있어요."); render(); return;
+    }
+    if (/^(?:이\s*내용으로\s*)?(?:신청|등록)(?:할게요|해\s*(?:줘|주세요))?[.! ]*$/.test(text)) {
+      paused = false; render();
+      if (missing()) edit(); else if (!confirmedPhone) find("[data-confirm-phone]").focus(); else find("#rr-review-title").focus();
+      return;
+    }
+    if (/^(?:주소|위치|동네)\s*검색(?:하기)?[.! ]*$/.test(text) ||
+        (!input("location").value.trim() && /^(?:여기|이곳|저희\s*집|우리\s*집)(?:예요|에요|요|이요|입니다)?[.! ]*$/.test(text))) {
+      form.dispatchEvent(new CustomEvent("room-tools-open", {detail:{tool:"location"}})); return;
+    }
+    if (/^(?:도면|평면도)(?:으로|에서)?\s*(?:방\s*)?(?:선택|고르기|열기|보기)?[.! ]*$/.test(text)) {
+      form.dispatchEvent(new CustomEvent("room-tools-open", {detail:{tool:"floorplan"}})); return;
+    }
+    paused = false;
+    const focus = nextQuestion() || "", context = {fields:safeFields(), recent:recent.slice(), hasContact:Boolean(confirmedPhone)};
+    const userBubble = bubble(text,"user",false); render();
+    let updates, reply = "", action = "", nextField, fallback = false;
+    const controller = new AbortController(); pending = controller;
+    send.disabled = true; composer.readOnly = true;
+    log.setAttribute("aria-busy", "true");
+    const timer = setTimeout(() => controller.abort(), 18000);
+    try {
+      if (creditNotice) throw Error("CREDIT");
+      chatStatus.dataset.reading = "true"; chatStatus.textContent = "방 이야기를 읽고 있어요…";
+      const response = await fetch(form.dataset.assistant, {
+        method:"POST", headers:{"Content-Type":"application/json"}, credentials:"omit", referrerPolicy:"no-referrer",
+        signal:controller.signal, body:JSON.stringify({message:text,focus,context}),
+      });
+      if (pending !== controller) return;
+      if (response.status === 422) {
+        userBubble.remove();
+        note = "개인정보를 제외하고 직접 입력할 수 있어요.";
+        return;
+      }
+      if (response.status === 429) {
+        const limit = await response.json().catch(() => null);
+        if (pending !== controller) return;
+        if (limit?.error === "monthly_budget") creditNotice = "이번 달 AI 이용 한도에 도달했어요.";
+        if (limit?.error === "free_credit_exhausted") creditNotice = "AI 무료 이용분을 모두 사용했어요.";
+        throw Error("LIMIT");
+      }
+      if (!response.ok) throw Error("UNAVAILABLE");
+      const result = await response.json();
+      if (pending !== controller) return;
+      if (result.source !== "llm" || !result.fields || typeof result.fields !== "object" || Array.isArray(result.fields)) throw Error("FORMAT");
+      updates = result.fields;
+      reply = typeof result.reply === "string" ? result.reply.trim() : "";
+      action = result.action; nextField = result.nextField;
+    } catch (error) {
+      if (pending !== controller) return;
+      fallback = true;
+      updates = offlineRoomTurn(text, focus, input("availability").value);
+      if (knownAnswer && !Object.keys(updates).length) {
+        const statement = text.split(/(?:그런데|근데)\s*|(?:학생|입주자)(?:은|는|을|를)\s*|[.!?]/)[0].trim();
+        if (statement && statement !== text && !/(?:만약|라면|다면|예를\s*들)/.test(statement)) {
+          updates = offlineRoomTurn(statement, focus, input("availability").value);
+        }
+      }
+      const reason = creditNotice || (error.message === "LIMIT" ? "AI 이용이 잠시 제한됐어요." : "AI에 연결할 수 없어요.");
+      note = [note, reason + " 기기에서 계속 작성하거나 ‘직접 입력’을 이용해 주세요."].filter(Boolean).join(" ");
+    } finally {
+      clearTimeout(timer);
+      if (pending === controller) { endPending(); chatStatus.textContent = note; }
+    }
+    remember("user", text);
+    const changes = patch(updates);
+    paused = action === "pause";
+    render();
+    if (fallback && knownAnswer) reply = knownAnswer;
+    if (!reply && paused) reply = "지금 적은 내용을 남겨둘게요.";
+    if (!reply) {
+      const next = nextField === undefined ? nextQuestion() : nextField;
+      const prompt = Object.hasOwn(prompts,next) && fieldError(next,input(next).value.trim()) ? followUp(next) : "";
+      const acknowledgement = changes.length ? changes.map(key => roomFields[key] + " " + (input(key).value || "미정")).join(", ") + "으로 적었어요." : "";
+      reply = [acknowledgement, prompt].filter(Boolean).join(" ") || (missing() ? "아래 ‘직접 입력’에서 방 정보를 적거나 궁금한 점을 물어보세요." : "지금까지 적은 내용을 아래에서 확인해 주세요.");
+    }
+    if (log.lastElementChild?.previousElementSibling?.textContent === reply && !changes.length) {
+      reply = "아래 ‘직접 입력’에서 원하는 항목만 골라 적어도 돼요.";
+    }
+    bubble(reply);
+    if (knownAnswer.includes("월세 진단") && !log.lastElementChild.querySelector("a")) {
+      const link = document.createElement("a"); link.href = "/reservation/"; link.textContent = "우리 집 빈 방 월세 진단"; log.lastElementChild.append(" ", link);
+    }
+    if (paused) find("[data-resume]").focus();
   }
-  function removePhoto() {
-    photoGeneration++; resizing = false; photo = ""; fileInput.value = ""; photoPreview.hidden = true;
-    photoPreview.querySelector("img").removeAttribute("src"); reviewButton.disabled = false;
+  chips.onclick = event => { const chip = event.target.closest("[data-field]"); if (chip) edit(chip.dataset.field); };
+  find("[data-edit]").onclick = () => edit();
+  find("[data-review-edit]").onclick = () => edit("location");
+  find("[data-manual-done]").onclick = () => {
+    if (!validateFields()) return;
+    editor.open = false; paused = false; render();
+    (confirmedPhone ? find("#rr-review-title") : contact).focus();
+  };
+  undo.onclick = () => {
+    if (!previous || busy) return;
+    endPending();
+    for (const [key,value] of Object.entries(previous)) { input(key).value = value; input(key).setCustomValidity(""); }
+    previous = undefined; lastPrompt = undefined; input("consent").checked = false;
+    render(); status.textContent = "방금 바꾼 방 정보를 되돌렸어요."; composer.focus();
+  };
+  form.addEventListener("room-tools-update", event => {
+    if (busy || uncertain || sent) return;
+    const {location,targetRoom,rooms} = event.detail || {};
+    endPending(); patch({location,targetRoom,rooms}); paused = false; render();
+  });
+  find("[data-resume]").onclick = () => { paused = false; render(); composer.focus(); };
+  send.onclick = addText;
+  composer.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); addText(); }
+  });
+  const confirmPhone = find("[data-confirm-phone]"), phoneError = find("[data-phone-error]");
+  confirmPhone.onclick = () => {
+    const number = domesticPhone(contact.value || candidatePhone);
+    if (!number) { phoneError.textContent = "지역번호나 010을 포함한 전화번호를 확인해 주세요."; contact.setAttribute("aria-invalid","true"); contact.focus(); return; }
+    confirmedPhone = number; candidatePhone = ""; contact.value = ""; phoneError.textContent = "";
+    contact.removeAttribute("aria-invalid"); input("consent").checked = false;
+    render(); (review.hidden ? find("[data-edit-phone]") : find("#rr-review-title")).focus();
+  };
+  find("[data-edit-phone]").onclick = () => {
+    candidatePhone = confirmedPhone; confirmedPhone = ""; input("consent").checked = false; render(); contact.focus();
+  };
+  form.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.target.tagName !== "INPUT" || !["text","tel"].includes(event.target.type)) return;
+    event.preventDefault();
+    if (event.target === contact) confirmPhone.click();
+  });
+  form.addEventListener("input", event => {
+    const field = event.target;
+    if (busy || !field.name) return;
+    if (field === contact) { phoneError.textContent = ""; contact.removeAttribute("aria-invalid"); return; }
+    if (field === visit) {
+      find("#rr-visit-fields").hidden = !visit.checked;
+      address.disabled = visitTime.disabled = !visit.checked;
+      address.required = visit.checked;
+      if (!visit.checked) { address.value = ""; visitTime.value = ""; address.setCustomValidity(""); visitTime.setCustomValidity(""); }
+      input("consent").checked = false; render();
+      return;
+    }
+    if (field === address || field === visitTime) { field.setCustomValidity(""); input("consent").checked = false; render(); return; }
+    if (Object.hasOwn(roomFields, field.name)) {
+      endPending(); previous = undefined; lastPrompt = undefined; input("consent").checked = false;
+      field.setCustomValidity(""); render();
+    }
+  });
+  function clearPhoto() {
+    imageVersion++; resizing = false; photo = ""; fileInput.value = ""; preview.hidden = true;
+    preview.querySelector("img").removeAttribute("src");
   }
-  fileInput.addEventListener("change", async () => {
+  fileInput.onchange = async () => {
     const file = fileInput.files[0];
     if (!file) return;
-    const sequence = ++photoGeneration;
-    resizing = true; reviewButton.disabled = true; notify("방 사진을 준비하고 있어요.");
+    const version = ++imageVersion; resizing = true; status.textContent = "사진을 준비하고 있어요.";
     try {
       const jpeg = await smallPhoto(file);
-      if (sequence !== photoGeneration) return;
-      photo = jpeg; photoPreview.querySelector("img").src = jpeg; photoPreview.hidden = false; notify("");
-    } catch (err) {
-      if (sequence !== photoGeneration) return;
-      fileInput.value = ""; notify(err.message + (photo ? " 이전 사진은 유지됩니다." : ""));
-    } finally {
-      if (sequence === photoGeneration) { resizing = false; reviewButton.disabled = false; }
-    }
-  });
-  find("[data-remove-photo]").onclick = () => { removePhoto(); notify("첨부할 사진을 뺐습니다."); };
+      if (imageVersion !== version) return;
+      photo = jpeg; preview.querySelector("img").src = jpeg; preview.hidden = false; status.textContent = "";
+    } catch(error) { if (imageVersion === version) { fileInput.value = ""; status.textContent = error.message; } }
+    finally { if (imageVersion === version) { resizing = false; render(); } }
+  };
+  find("[data-remove-photo]").onclick = () => { clearPhoto(); render(); status.textContent = "방 사진을 뺐어요."; };
   find("[data-save]").onclick = () => {
-    if (!validateRoom(false)) return;
-    if (stage === "chat" && composer.value.trim()) { notify("입력 중인 설명을 먼저 보내 주세요."); composer.focus(); return; }
-    if (!Object.values(fields()).some(Boolean)) { notify("저장할 방 정보를 먼저 입력해 주세요."); return; }
-    try {
-      localStorage.setItem(draftKey, JSON.stringify({ at:Date.now(), fields:fields() }));
-      erase.hidden = false; notify("방 조건을 이 기기에 7일간 저장했어요. 사진, 상세주소와 연락처는 신청할 때 다시 입력해 주세요.");
-    } catch { notify("이 브라우저에서는 임시저장을 사용할 수 없어요. 현재 작성은 계속할 수 있습니다."); }
+    const data = safeFields();
+    if (!Object.keys(data).length) return;
+    try { localStorage.setItem(draftKey, JSON.stringify({at:Date.now(),fields:data})); erase.hidden = false; render(); status.textContent = "방 조건을 이 기기에 7일간 저장했어요. 번호와 사진은 다시 입력해 주세요."; }
+    catch { status.textContent = "이 기기에서는 임시저장이 어려워요. 현재 화면에서 계속 작성할 수 있어요."; }
   };
   erase.onclick = () => {
-    try { localStorage.removeItem(draftKey); erase.hidden = true; refresh(); notify("기기에 임시저장한 방 정보를 지웠어요."); }
-    catch { notify("기기의 저장 공간에 접근할 수 없어요."); }
+    try { localStorage.removeItem(draftKey); erase.hidden = true; render(); status.textContent = "이 기기에 저장한 방 정보를 지웠어요."; }
+    catch { status.textContent = "저장 공간에 접근할 수 없어요."; }
   };
   try {
-    const stored = localStorage.getItem(draftKey);
-    let draft;
-    try { draft = JSON.parse(stored); } catch { /* Remove an unreadable saved draft below. */ }
-    if (draft && Number.isFinite(draft.at) && draft.at <= Date.now() && Date.now() - draft.at < draftAge && draft.fields && typeof draft.fields === "object") {
-      for (const [key] of entries) {
-        const value = draft.fields[key];
-        if (typeof value === "string" && value.length <= input(key).maxLength && !badRoomField(key, value)) input(key).value = value;
-      }
-      const restored = fields();
-      if (Object.values(restored).some(Boolean)) {
-        const safeDraft = JSON.stringify({ at:draft.at, fields:restored });
-        if (stored !== safeDraft) localStorage.setItem(draftKey, safeDraft);
-        erase.hidden = false; notify("이 기기에 임시저장한 방 조건을 불러왔어요.");
-      } else localStorage.removeItem(draftKey);
-    } else if (stored !== null) localStorage.removeItem(draftKey);
-  } catch { /* The application works with storage disabled. */ }
-  if (chips) chips.onclick = event => {
-    const chip = event.target.closest("button[data-field]");
-    if (!chip || pendingTurn) return;
-    if (composer.value.trim()) { notify("지금 작성한 답변을 먼저 보내거나 지워주세요."); composer.focus(); return; }
-    correction = chip.dataset.field;
-    refresh(); notify(""); ask(); composer.focus();
-  };
-  if (cancel) cancel.onclick = () => {
-    composer.value = ""; correction = undefined; notify(""); refresh(); ask(); composer.focus();
-  };
-  if (undo) undo.onclick = () => {
-    if (!previousTurn || pendingTurn) return;
-    if (composer.value.trim()) { notify("지금 작성한 답변을 먼저 보내거나 지워주세요."); composer.focus(); return; }
-    for (const [key, value] of Object.entries(previousTurn)) {
-      input(key).value = value; input(key).setCustomValidity("");
+    const draft = JSON.parse(localStorage.getItem(draftKey));
+    if (draft && Number.isFinite(draft.at) && draft.at <= Date.now() && Date.now()-draft.at < draftAge && draft.fields && typeof draft.fields === "object") {
+      patch(draft.fields); previous = undefined; erase.hidden = false;
+      status.textContent = "이 기기에 저장한 방 조건을 불러왔어요.";
+    } else if (draft) localStorage.removeItem(draftKey);
+  } catch { /* Device storage is optional. */ }
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (event.submitter !== find('[type="submit"]') || review.hidden || busy || uncertain || sent) return;
+    if (pending || composer.value.trim() || resizing) { status.textContent = "작성 중인 설명을 보내거나 지우고, 사진과 대화가 끝난 뒤 신청해 주세요."; return; }
+    if (!validateFields()) return;
+    if (visit.checked) {
+      address.setCustomValidity(visitAddressError(address.value));
+      visitTime.setCustomValidity(roomChatPrivate(visitTime.value) ? "연락처나 주소 없이 희망 시간만 적어 주세요." : "");
+      for (const field of [address,visitTime]) if (!field.reportValidity()) { field.focus(); return; }
     }
-    previousTurn = undefined; correction = undefined;
-    refresh(); notify(""); ask("방금 반영한 내용을 되돌렸어요. "); composer.focus();
-  };
-  find("[data-edit]").onclick = () => openDetails(true);
-  chatNext.onclick = () => openDetails();
-  find("[data-chat-back]").onclick = () => { if (validateRoom(false)) showStage("chat"); };
-  send.onclick = () => addText(composer.value);
-  composer.addEventListener("keydown", e => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); addText(composer.value); }
-  });
-  form.addEventListener("input", e => {
-    if (e.target === composer || e.target === fileInput || busy) return;
-    e.target.setCustomValidity("");
-    if (Object.hasOwn(roomFields, e.target.name)) {
-      previousTurn = undefined;
-      editedInDetails = true; refresh();
-    }
-  });
-  reviewButton.onclick = review;
-  find("[data-back]").onclick = () => showStage("details");
-  form.addEventListener("submit", async e => {
-    e.preventDefault();
-    if (busy || complete) return;
-    if (stage === "chat") { if (composer.value.trim()) addText(composer.value); else openDetails(); return; }
-    if (stage === "details") { review(); return; }
-    const address = input("address");
-    address.setCustomValidity(visitAddressError(address.value));
-    if (!form.reportValidity()) return;
-    const values = { ...fields(), address:address.value, name:input("name").value, contact:input("contact").value, website:input("website").value, consent:input("consent").checked };
+    const consent = input("consent");
+    if (!consent.checked) { consent.reportValidity(); consent.focus(); return; }
+    const values = {...fields(), name:input("name").value, contact:confirmedPhone, website:input("website").value, consent:true,
+      visitRequested:visit.checked, address:visit.checked ? address.value : "", visitTime:visit.checked ? visitTime.value : ""};
     const payload = callbackPayload(values, undefined, form.dataset.consentVersion, true);
     if (photo) payload.roomPhoto = photo;
-    const errors = validateInquiryInput(payload, "consultation");
-    if (Object.keys(errors).length) {
-      notify(Object.values(errors)[0]); input(Object.keys(errors)[0])?.focus(); return;
-    }
+    const errors = validateInquiryInput(payload,"consultation");
+    if (Object.keys(errors).length) { status.textContent = Object.values(errors)[0]; const key = Object.keys(errors)[0]; if (Object.hasOwn(roomFields,key)) edit(key); else input(key)?.focus(); return; }
     attempt = callbackAttempt(payload, attempt);
-    busy = true; form.setAttribute("aria-busy","true"); form.querySelector("fieldset").disabled = true;
-    notify("방 등록 신청을 저장하고 있어요.");
+    await deliver();
+  });
+  async function deliver() {
+    if (!attempt || busy || sent) return;
+    retryButton.disabled = true;
+    busy = true; form.setAttribute("aria-busy","true"); form.querySelector("fieldset").disabled = true; status.textContent = "신청을 접수하고 있어요.";
     try {
       const receipt = await submitCallback(form.dataset.endpoint, attempt);
-      complete = true; attempt = undefined;
+      sent = true; attempt = undefined; confirmedPhone = ""; candidatePhone = ""; recent.length = 0;
       try { localStorage.removeItem(draftKey); } catch { /* Optional device storage. */ }
-      form.reset(); removePhoto(); log.replaceChildren(); form.hidden = true;
-      const success = document.querySelector("[data-success]");
-      success.hidden = false; success.querySelector("[data-receipt]").textContent = "접수번호 " + receipt.requestId;
-      success.querySelector("h2").focus();
+      form.reset(); clearPhoto(); log.replaceChildren(); form.hidden = true;
+      const success = document.querySelector("[data-success]"); success.hidden = false;
+      success.querySelector("[data-receipt]").textContent = "접수번호 " + receipt.requestId; success.querySelector("h2").focus();
     } catch (error) {
-      notify(error.message === "SENSITIVE" ? "개인 식별정보를 지운 뒤 다시 신청해 주세요." : "저장을 확인하지 못했어요. 입력 내용은 유지됩니다. 같은 내용으로 다시 신청하면 접수번호를 재확인합니다.");
+      uncertain = !["INVALID","SENSITIVE"].includes(error.message);
+      retry.hidden = !uncertain;
+      if (!uncertain) attempt = undefined;
+      status.textContent = uncertain ? "저장 결과를 확인하지 못했어요. 같은 신청으로 다시 확인해 주세요." :
+        error.message === "SENSITIVE" ? "개인 식별정보를 지운 뒤 다시 신청해 주세요." : "입력 항목을 확인하고 다시 신청해 주세요.";
       status.focus();
-    } finally { busy = false; form.removeAttribute("aria-busy"); form.querySelector("fieldset").disabled = complete; }
-  });
-  refresh();
-  if (Object.values(fields()).some(Boolean)) { log.replaceChildren(); ask("저장한 방 조건부터 이어갈게요. "); }
-  else lastQuestion = firstMissing();
-  form.querySelector("fieldset").disabled = false;
+    } finally {
+      busy = false; form.removeAttribute("aria-busy"); form.querySelector("fieldset").disabled = sent || uncertain;
+      retryButton.disabled = false; if (uncertain && !sent) retryButton.focus();
+    }
+  }
+  retryButton.onclick = deliver;
+  mountRoomTools(form); render(); form.querySelector("fieldset").disabled = false;
 }
 const form = typeof document === "undefined" ? null : document.querySelector("[data-room-registration]");
 if (form) init(form);

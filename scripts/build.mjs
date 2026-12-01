@@ -14,8 +14,8 @@ import { roomCheckPage } from "../src/lib/room-check-page.mjs";
 import { rentFaqSchema } from "../src/lib/rent-faq.mjs";
 import { absolute, layout, organizationSchema } from "../src/lib/template.mjs";
 import {
-  assetText, roomCheckStylesheetUrl, rentFaqSearchUrl, legacyEntryScript, incomeCalculatorStylesheetUrl, incomeCalculatorScriptUrl,
-  diagnosisPrefillScriptUrl, reservationStylesheetUrl, reservationScriptUrl, aboutStylesheetUrl, hostGuideStylesheetUrl, serviceStylesheetUrl, registrationStylesheetUrl, registrationSource, headlineExperiment,
+  assetText, callbackSource, roomCheckStylesheetUrl, rentFaqSearchUrl, legacyEntryScript, incomeCalculatorStylesheetUrl, incomeCalculatorScriptUrl,
+  diagnosisPrefillScriptUrl, reservationStylesheetUrl, reservationScriptUrl, aboutStylesheetUrl, hostGuideStylesheetUrl, serviceStylesheetUrl, registrationStylesheetUrl, registrationToolsStylesheetUrl, registrationSource, registrationToolsSource, headlineExperiment,
 } from "../src/lib/static-assets.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -59,7 +59,7 @@ for (const [route, title, description, body, styles] of [
   ["/about/", "한지붕 소개", "MBC 뉴스데스크가 만난 어르신과 대학생의 한집살이, 김현수 대표의 인터뷰를 영상으로 보세요. 서울 노원구 공릉동에서 시작한 비영리단체 한지붕이 빈방 준비부터 입주 후 생활까지 어떻게 돕는지 소개합니다.", headlineExperiment + aboutPage(), [aboutStylesheetUrl]],
   ["/how-it-works/", "한지붕 활용 방법", "우리 집에 함께 살 학생은 집주인이 직접 결정해요. 먼저 학생 소개서를 읽고, 만나 보고 싶은 학생과 이야기를 나눠 보세요. 생활 방식이 맞지 않으면 다른 학생을 소개받을 수 있어요.", headlineExperiment + hostGuidePage(), [hostGuideStylesheetUrl]],
   ["/consultation/", "상담 신청하기", "빈방 활용이나 대학생과의 공동생활에 대해 궁금한 점을 한지붕 매니저에게 남겨 주세요. 이름과 연락처, 질문을 보내면 매니저가 답변합니다.", intakePage(), [reservationStylesheetUrl, serviceStylesheetUrl]],
-  ["/rooms/register/", "방 등록하기", "동네와 빈방 개수, 입주 시기를 한 문장으로 알려주세요. 한지붕 AI가 정리한 방 조건을 확인하고 원하는 항목만 고친 뒤, 사진과 방문 연락처를 더해 방 등록을 신청할 수 있습니다.", roomRegistrationPage(), [registrationStylesheetUrl]],
+  ["/rooms/register/", "방 등록하기", "학생에게 내어줄 방과 동네를 편하게 말씀해 주세요. 한지붕 AI와 정리한 내용을 확인하고 연락받을 번호를 남기면 담당 매니저에게 비공개로 방 등록을 신청할 수 있습니다.", roomRegistrationPage(), [registrationStylesheetUrl, registrationToolsStylesheetUrl]],
 ]) {
   const stylesheetLinks = styles.map((href) => `<link rel="stylesheet" href="${href}">`).join("");
   await emit(route, layout({ title, description, path: route, body, bodyClass: "reservation-page", showDiagnosisDock: false, showFooter: false, jsonLd: organizationSchema })
@@ -95,18 +95,21 @@ await writeFile(path.join(out, "CNAME"), "hanjibung.kr\n", "utf8");
 await writeFile(path.join(out, ".nojekyll"), "", "utf8");
 await mkdir(path.join(out, "assets"), { recursive: true });
 const assets = [
+  "room-registration-tools.css", "room-location-search.html",
   "site.css", "site.js", "analytics.js", "room-check.css", "room-check.js", "rent-faq-search.js",
   "reservation.css", "service-pages.css", "about.css", "host-guide.css", "reservation.js", "diagnosis-prefill.js", "income-calculator.css",
   "about-home-640.webp", "about-home-800.webp", "about-home-1200.webp",
-  "income-calculator.js", "callback.js", "inquiry.js", "room-description.js", "room-registration.css", "consultation-walk.webp", "figma", "host", "fonts", "og-default.png",
+  "income-calculator.js", "inquiry.js", "room-description.js", "room-registration.css", "consultation-walk.webp", "figma", "host", "fonts", "og-default.png",
   "hanjibung-logo.png", "hanjibung-logo-256.png", "hanjibung-icon-64.png", "hanjibung-icon-192.png",
 ];
 for (const asset of assets) {
   const destination = path.join(out, "assets", asset);
-  if (/\.(css|js)$/.test(asset)) await writeFile(destination, assetText(asset), "utf8");
+  if (/\.(css|js|html)$/.test(asset)) await writeFile(destination, assetText(asset), "utf8");
   else await cp(path.join(root, "src", "assets", asset), destination, { recursive: true });
 }
 await writeFile(path.join(out, "assets", "room-registration.js"), registrationSource, "utf8");
+await writeFile(path.join(out, "assets", "room-registration-tools.js"), registrationToolsSource, "utf8");
+await writeFile(path.join(out, "assets", "callback.js"), callbackSource, "utf8");
 
 await writeFile(path.join(out, "build-manifest.json"), JSON.stringify({ generatedAt: new Date().toISOString(), pages: generated.map(({ route, indexable, updatedAt }) => ({ route, indexable, updatedAt })) }, null, 2), "utf8");
 console.log(`Built ${generated.length} HTML files and ${sitemapEntries.length} indexable routes.`);

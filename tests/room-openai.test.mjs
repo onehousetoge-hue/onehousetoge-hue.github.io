@@ -87,6 +87,25 @@ test("a fabricated reservation, missing secret or previously aborted signal neve
   assert.equal(count, 0);
 });
 
+test("conversation history is bounded inside the existing model budget and the newest turns survive", () => {
+  const context = { fields: { targetRoom: "서재", location: "공릉동" }, hasContact: false,
+    recent: ["가","나","다","라"].map(text => ({ role: "user", text: text.repeat(150) })) };
+  const prepared = prepareOpenAIRequest("A".repeat(5600), { ...turn, context });
+  const body = JSON.parse(prepared.body), input = JSON.parse(body.input);
+  assert.equal(context.recent.length, 4);
+  assert.ok(input.context.recent.length < 4 && input.context.recent.length > 0);
+  assert.deepEqual(input.context.recent, context.recent.slice(-input.context.recent.length));
+  assert.deepEqual(input.context.fields, context.fields);
+  assert.equal(input.context.hasContact, false);
+  assert.equal(body.store, false);
+  assert.equal(body.text.format.name, "room_conversation");
+  assert.ok(body.text.format.schema.properties.updates.items.properties.field.enum.includes("targetRoom"));
+  assert.ok(body.text.format.schema.required.includes("intent"));
+  assert.ok(prepared.reservationMicros <= 2648);
+  assert.equal(prepared.inputTokenBound, Buffer.byteLength(prepared.body, "utf8") + 2048);
+  assert.throws(() => prepareOpenAIRequest(prompt, { ...turn, context: { fields: { name: "private" } } }), { code: "invalid_context" });
+});
+
 test("credit exhaustion, temporary rate limits and provider failures are distinct and sanitized", async () => {
   for (const [status, code, expected] of [
     [429, "credit_balance_exhausted", "credit_exhausted"],

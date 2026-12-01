@@ -37,15 +37,19 @@ function resolveInternal(href) {
 for (const file of htmlFiles) {
   const html = await readFile(file, "utf8");
   const relative = path.relative(target, file);
+  const searchFrame = relative === path.join("assets", "room-location-search.html");
+  if (searchFrame && !html.includes('<meta name="robots" content="noindex">')) failures.push(`${relative}: 주소 검색 프레임에 noindex가 없습니다.`);
   const h1Count = (html.match(/<h1(?:\s|>)/g) || []).length;
-  if (h1Count !== 1) failures.push(`${relative}: h1이 ${h1Count}개입니다.`);
+  if (!searchFrame && h1Count !== 1) failures.push(`${relative}: h1이 ${h1Count}개입니다.`);
   const title = html.match(/<title>([^<]+)<\/title>/)?.[1];
   if (!title) failures.push(`${relative}: title이 없습니다.`);
   else if (titles.has(title) && relative !== "404.html") failures.push(`${relative}: title이 ${titles.get(title)}와 중복됩니다.`);
   else titles.set(title, relative);
-  if (!/<meta name="description" content="[^"]+">/.test(html)) failures.push(`${relative}: meta description이 없습니다.`);
-  if (!/<link rel="canonical" href="https:\/\/hanjibung\.kr[^">]*">/.test(html)) failures.push(`${relative}: canonical이 없습니다.`);
-  if (!/<meta property="og:title"/.test(html) || !/<meta name="twitter:card"/.test(html)) failures.push(`${relative}: 공유 메타데이터가 없습니다.`);
+  if (!searchFrame) {
+    if (!/<meta name="description" content="[^"]+">/.test(html)) failures.push(`${relative}: meta description이 없습니다.`);
+    if (!/<link rel="canonical" href="https:\/\/hanjibung\.kr[^">]*">/.test(html)) failures.push(`${relative}: canonical이 없습니다.`);
+    if (!/<meta property="og:title"/.test(html) || !/<meta name="twitter:card"/.test(html)) failures.push(`${relative}: 공유 메타데이터가 없습니다.`);
+  }
   if (!/<html lang="ko">/.test(html)) failures.push(`${relative}: lang=ko가 없습니다.`);
   if (html.includes("http://")) failures.push(`${relative}: 안전하지 않은 http:// 링크가 있습니다.`);
   for (const term of banned) {

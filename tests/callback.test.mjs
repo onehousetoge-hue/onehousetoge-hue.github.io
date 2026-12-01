@@ -129,6 +129,21 @@ test('callback is compatible with the existing server and requires real consent 
   }
 });
 
+test('optional name and visit use a structured retry-stable registration including Korean-formatted contacts',()=>{
+  const values={location:'공릉동',targetRoom:'현관 옆 방',contact:'+82 (0)10 0000 0000',consent:true};
+  const build=extra=>callbackPayload({...values,...extra},undefined,inquiries.registrationVersion,true);
+  const first=callbackAttempt(build({}));
+  assert.equal(first.contact,'01000000000');
+  assert.equal(first.name,'');
+  assert.deepEqual(first.room,{location:'공릉동',targetRoom:'현관 옆 방'});
+  assert.equal(callbackAttempt(build({address:'시험길 4'}),first).requestId,first.requestId);
+  assert.notEqual(callbackAttempt(build({availability:'바로 가능'}),first).requestId,first.requestId);
+  const visit=callbackAttempt(build({visitRequested:true,address:'시험길 4',visitTime:'주말'}),first);
+  assert.notEqual(visit.requestId,first.requestId);
+  assert.equal(callbackAttempt(build({visitRequested:true,address:'시험길 4',visitTime:'주말'}),visit).requestId,visit.requestId);
+  assert.notEqual(callbackAttempt(build({visitRequested:true,address:'시험길 4'}),visit).requestId,visit.requestId);
+});
+
 test('callback tracks only after a matching saved receipt, and retry preserves its ID',async(t)=>{
   const tracked=[]; const sent=[];
   globalThis.window={hanjibungTrackConsultationAdsConversion:async requestId=>tracked.push(requestId)};

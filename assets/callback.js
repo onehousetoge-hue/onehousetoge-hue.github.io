@@ -1,4 +1,4 @@
-import { validateInquiryInput, send, recordHostConsultationConversion } from "./inquiry.js";
+import { validateInquiryInput, send, recordHostConsultationConversion, roomRegistrationVersion } from "./inquiry.js?v=4c458da5dead";
 
 function contactNumber(value) {
   const raw = String(value || "").trim();
@@ -9,6 +9,26 @@ function contactNumber(value) {
 }
 
 export function callbackPayload(values, requestId, consentVersion, registration = false) {
+  const base = {
+    action: "submit", kind: "consultation", requestId, name: String(values.name || "").trim(),
+    contactMethod: "phone", contact: contactNumber(values.contact),
+    topic: registration ? "방 등록" : "빈방·유휴공간 활용",
+    consent: values.consent === true, consentVersion, website: String(values.website || ""),
+  };
+  if (registration && consentVersion === roomRegistrationVersion) {
+    const room = {};
+    for (const key of ["location","targetRoom","rooms","availability","rent","deposit","fee","homeType","area","floor"]) {
+      const value = String(values[key] || "").trim();
+      if (value) room[key] = value;
+    }
+    const visitRequested = values.visitRequested === true;
+    const payload = { ...base, room, visitRequested };
+    if (visitRequested) {
+      payload.visitAddress = String(values.address || "").trim();
+      if (values.visitTime?.trim()) payload.visitTime = values.visitTime.trim();
+    }
+    return payload;
+  }
   let message = String(values.message || "").trim();
   if (registration) {
     const lines = [`동네: ${values.location.trim()}`, `남는 방: ${values.rooms}`, `입주 가능 시기: ${values.availability}`];
@@ -22,22 +42,15 @@ export function callbackPayload(values, requestId, consentVersion, registration 
     }
     message = lines.join("\n");
   }
-  return {
-    action: "submit", kind: "consultation", requestId,
-    name: String(values.name || "").trim(),
-    contactMethod: "phone", contact: contactNumber(values.contact),
-    topic: registration ? "방 등록" : "빈방·유휴공간 활용",
-    message,
-    consent: values.consent === true, consentVersion,
-    website: String(values.website || ""),
-  };
+  return { ...base, message };
 }
 
 // Keep the unconfirmed payload only in memory. Compare the actual submission so
 // visiting an earlier step or editing and undoing a field cannot duplicate a lead.
 export function callbackAttempt(payload, prior) {
-  if (prior && prior.roomPhoto === payload.roomPhoto &&
-      Object.entries(payload).every(([key, value]) => key === "requestId" || value === prior[key])) return prior;
+  if (prior && prior.roomPhoto === payload.roomPhoto && prior.visitTime === payload.visitTime &&
+      Object.entries(payload).every(([key, value]) => key === "requestId" ||
+        (key === "room" ? JSON.stringify(value) === JSON.stringify(prior.room) : value === prior[key]))) return prior;
   const attempt = { ...payload, requestId: crypto.randomUUID() };
   const attribution = globalThis.window?.hanjibungLeadVisit?.snapshot();
   if (attribution) attempt.attribution = attribution;

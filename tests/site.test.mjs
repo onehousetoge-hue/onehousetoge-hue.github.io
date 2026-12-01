@@ -194,7 +194,7 @@ test("privacy distinguishes room diagnosis from quick callbacks and past inquiri
 test("room AI privacy separates response storage from the provider's abuse logs", async () => {
   const html = await readFile(routeFile("/reservation/privacy/"), "utf8");
   const section = html.split('<h3 id="room-ai">')[1].split(/<h[23][\s>]/)[0];
-  for (const term of ["Cloudflare Workers", "OpenAI API", "이번에 입력한 문장과 현재 질문의 항목명", "사진, 이전 대화와 유입 정보", "store: false", "로그를 기본적으로 최대 30일", 'href="https://developers.openai.com/api/docs/guides/your-data"']) assert.ok(section.includes(term), term);
+  for (const term of ["Cloudflare Workers", "OpenAI API", "최근 대화 최대 네 발화", "연락처 확인 여부", "도면·사진과 유입 정보는 모델에 보내지 않습니다", "store: false", "로그를 기본적으로 최대 30일", 'href="https://developers.openai.com/api/docs/guides/your-data"']) assert.ok(section.includes(term), term);
   assert.doesNotMatch(section, /Workers AI|Gemma/);
 });
 
@@ -324,9 +324,18 @@ test("CSS and JavaScript versions match the built bytes", async () => {
       assert.ok(html.includes(`/assets/${name}?v=${version}`), `${route}: ${name}`);
     }
   }
-  const registration = await readFile(path.join(root, "assets", "room-registration.js"), "utf8");
-  const parser = await readFile(path.join(root, "assets", "room-description.js"));
-  assert.ok(registration.includes("room-description.js?v=" + createHash("sha256").update(parser).digest("hex").slice(0, 12)));
+  for (const [file, dependencies] of [
+    ["room-registration.js", ["room-description.js", "callback.js", "inquiry.js", "room-registration-tools.js"]],
+    ["room-registration-tools.js", ["room-description.js"]],
+    ["callback.js", ["inquiry.js"]],
+  ]) {
+    const source = await readFile(path.join(root, "assets", file), "utf8");
+    for (const dependency of dependencies) {
+      const bytes = await readFile(path.join(root, "assets", dependency));
+      const version = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+      assert.ok(source.includes(dependency + "?v=" + version), file + " imports " + dependency);
+    }
+  }
 });
 
 test("the common UI font ships with a full Korean fallback", async () => {

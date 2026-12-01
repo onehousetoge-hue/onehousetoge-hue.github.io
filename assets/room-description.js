@@ -1,11 +1,12 @@
 // The final registration contains the host's reviewed fields, never the chat transcript.
 export const roomFields = Object.freeze({
-  location: "동네", rooms: "남는 방", availability: "입주 가능 시기",
+  location: "동네", targetRoom: "내놓을 방", rooms: "남는 방", availability: "입주 가능 시기",
   rent: "희망 월세", deposit: "보증금", fee: "관리비", homeType: "주택 유형", area: "방 면적", floor: "층수",
 });
-export const requiredFields = ["location", "rooms", "availability"];
+export const requiredFields = ["location", "targetRoom"];
 export const roomQuestions = {
   location: "방이 있는 동네나 가까운 역은 어디인가요?",
+  targetRoom: "집에 있는 방 중 어떤 방을 학생에게 내놓으실 생각이세요?",
   rooms: "학생에게 내어줄 방은 몇 개인가요?",
   availability: "언제부터 입주할 수 있나요?",
 };
@@ -132,8 +133,62 @@ export function detailedLocation(text) {
 // Applied on both sides of the optional AI request, before contacting the model.
 export function roomChatPrivate(text) {
   const value = String(text).normalize("NFKC");
-  return privateText(value) || detailedLocation(value) ||
+  if (/^(?:(?:제|내)\s*)?(?:전화번호|연락처|이름|상세주소)[을를은는이가]?\s*(?:꼭\s*)?(?:왜|언제|어디에|꼭|필수|필요).{0,20}[?？요까]$/.test(value) &&
+      !/[0-9@]|공일공|영일공/.test(value) && !detailedLocation(value)) return false;
+  return privateText(value) || detailedLocation(value) || /(?:저는|나는|이름이|성함이)\s*[가-힣]{2,4}(?:입니다|이라고|라고\s*(?:해요|합니다))/.test(value) ||
     /(?:전화\s*번호|연락처|제\s*이름|이름은|성함은|주민\s*번호|카톡\s*(?:아이디|ID)|계좌\s*번호|상세\s*주소|동[·.]?호수)|(?:공일공|영일공)[\s영공일이삼사오육칠팔구-]{4,}|(?:https?:\/\/|www\.)\S+/i.test(value);
+}
+// Only the private contact field receives a phone. Unclassified private
+// clauses stay on this device, including when the provider is unavailable.
+export function splitRoomPrivateInput(text) {
+  const original = String(text || "").normalize("NFKC").trim();
+  const phones = new Set();
+  const pattern = /(?<!\d)(?:0(?:2|1[016789]|[3-6][1-5]|70)|\+82[.\s-]?(?:\(0\))?(?:2|1[016789]|[3-6][1-5]|70))[.\s)\-]*\d{3,4}[.\s-]*\d{4}(?!\d)/g;
+  const stripped = original.replace(pattern, value => {
+    phones.add(value.replace(/[^+\d]/g, "").replace(/^\+820?/, "0"));
+    return " ";
+  });
+  let privateRemoved = phones.size > 0;
+  const clean = [];
+  for (let part of stripped.split(/(?<=[.!?。？！])\s+|[,;\n]+/)) {
+    if (phones.size) part = part.replace(/(?:제\s*)?(?:연락처|전화\s*번호|휴대폰\s*번호|전화)(?:는|은|가|로)?\s*(?:이고|이구|이고요|입니다|이에요|예요|이요|요)?(?=\s|[.!?]|$)/g, " ");
+    part = part.trim();
+    if (roomChatPrivate(part) || /\d[\s().-]*\d(?:[\s().-]*\d){6,}/.test(part)) { privateRemoved = true; continue; }
+    if (part && !/^(?:이고|입니다|이에요|예요|이요|요)?[.! ]*$/.test(part)) clean.push(part);
+  }
+  return { message: clean.join(" ").trim(), phone: phones.size === 1 ? [...phones][0] : "", privateRemoved };
+}
+
+// A count of bedrooms in the dwelling is not an offer. Short counts are
+// meaningful when the host is answering a question about which room to offer.
+export function offeredRoomFacts(text, focus = "") {
+  const value = String(text || "").normalize("NFKC").trim();
+  if (!value || roomChatPrivate(value)) return {};
+  const facts = {};
+  const count = "(?:10|[1-9]|하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열|한|두|세|네)";
+  const names = /(?:현관|거실|주방|욕실|안방|베란다|복도|계단)\s*(?:옆|앞|건너편|맞은편|쪽|오른쪽|왼쪽)(?:에\s*있는)?\s*(?:작은\s*방|큰\s*방|방|침실)|(?:오른쪽|왼쪽|가운데|끝쪽)\s*(?:위|아래)?\s*(?:방|침실)|작은\s*방|큰\s*방|안방|건넌방|서재|아이\s*방|자녀\s*방|손님\s*방/g;
+  for (const part of value.split(/[,;.!?\n]|(?:그런데|근데)\s+|(?:말고|아니라|아니고)\s*/)) {
+    const clause = part.trim();
+    if (!clause || /고민|미정|나중에|아직|모르|[일할을볼릴]까|나요|까요|않|어렵|없|못\s*(?:내|빌)|안\s*(?:내|빌)|거나|또는/.test(clause)) continue;
+    const label = [...clause.matchAll(names)].at(-1)?.[0];
+    const offered = /내놓|내놓을|내놓으|내어|내줄|빌려|세를?\s*놓|빈\s*방|남는\s*방|만(?:요|이요|이에요|입니다|\s|$)/.test(clause);
+    if (!offered && (/(?:\d+|두|둘|세|셋|네|넷|다섯|여섯)\s*(?:개|칸)?(?:가|이|예요|입니다|있|인데)/.test(clause) ||
+      /(?:제가|부모님이|가족이|아이가|저희가)\s*(?:쓰|사용|살)/.test(clause))) continue;
+    if (label && (offered || focus === "targetRoom" || /(?:으로|로)\s*(?:바꿔|해\s*줘)/.test(clause))) facts.targetRoom = label.trim();
+    const picked = clause.match(new RegExp("(" + count + ")\\s*(?:개|칸)?(?:만|를|을)\\s*(?:내|빌|$|요)"));
+    const offering = clause.split(/(?:인데|있고|있지만|중에서|개고|칸이고|그중|내놓을\s*(?:건|방은))\s*/).at(-1);
+    const explicit = offered && numberOfRooms(offering.trim(), "rooms");
+    const justCount = new RegExp("^" + count + "\\s*(?:개|칸)?(?:만)?(?:예요|이에요|입니다|요)?$");
+    const bare = focus === "targetRoom" && justCount.test(clause) && numberOfRooms(clause, "rooms");
+    const quantity = picked ? numberOfRooms(picked[1], "rooms") : explicit || bare;
+    if (quantity && (offered || bare)) {
+      facts.rooms = quantity;
+      if (!facts.targetRoom) facts.targetRoom = "방 " + quantity;
+    }
+  }
+  // Alternatives and tentative proposals are not confirmed selections.
+  if (/(?:말고|아니라|아니고)/.test(value)) return offeredRoomFacts(value.split(/말고|아니라|아니고/).at(-1), "targetRoom");
+  return facts;
 }
 export function visitAddressError(text) {
   const value = String(text || "").normalize("NFKC").trim();
@@ -180,7 +235,7 @@ export function completeRoomTurn(text, focused, previousAvailability, confirmed)
       supplement.homeType = local.homeType;
     }
   }
-  for (const key of [...requiredFields, ...Object.keys(moneyLabels)]) {
+  for (const key of ["location", "rooms", "availability", ...Object.keys(moneyLabels)]) {
     if (!local[key] || Object.hasOwn(confirmed, key)) continue;
     if (key === "availability" && !/입주|이사|들어오|가능|부터/.test(text)) continue;
     if (key === "location" && !/(?:[가-힣\d]+(?:동|읍|면|구|역)|서울|부산|인천|대전|대구|광주|울산|세종|제주)/.test(local.location)) continue;
@@ -192,6 +247,8 @@ export function completeRoomTurn(text, focused, previousAvailability, confirmed)
 export function offlineRoomTurn(text, focused, previousAvailability) {
   if (/[?？]|(?:까요|나요|일까|혹시|만약|라면|다면|거나|또는|생각\s*중)/.test(text)) return {};
   const local = extractRoom(text, focused, previousAvailability);
+  delete local.rooms;
+  Object.assign(local, offeredRoomFacts(text, focused));
   if (!/(?:말고|아니|않|못|없|안\s*(?:받|되|돼|된|될|나|맞|내|빌)|어렵|어려|힘들|불가)/.test(text)) return local;
   const accepted = {};
   if (Object.hasOwn(local, "availability")) accepted.availability = local.availability;
@@ -199,5 +256,5 @@ export function offlineRoomTurn(text, focused, previousAvailability) {
     if (/말고|아니라|아니고/.test(text)) Object.assign(accepted, correctionPatch(text, key, {}, previousAvailability));
     else if (value === "없음" && !/아니|않|못/.test(text)) accepted[key] = value;
   }
-  return accepted;
+  return { ...accepted, ...offeredRoomFacts(text, focused) };
 }

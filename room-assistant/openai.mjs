@@ -1,3 +1,5 @@
+import { roomChatPrivate } from "../src/assets/room-description.js";
+
 export const openAIModel = "gpt-5.4-nano-2026-03-17";
 
 const endpoint = "https://api.openai.com/v1/responses";
@@ -11,7 +13,13 @@ const diagnosticCodes = new Set(["invalid_api_key", "insufficient_permissions", 
   "invalid_type", "unsupported_value", "unsupported_parameter", "server_error"]);
 const diagnosticParams = new Set(["model", "input", "instructions", "text", "text.format", "text.format.schema",
   "reasoning", "reasoning.effort", "service_tier", "max_output_tokens", "store"]);
-const fields = ["location", "rooms", "availability", "rent", "deposit", "fee", "homeType", "area", "floor"];
+export const roomFieldLimits = Object.freeze({
+  location: 45, rooms: 10, targetRoom: 80, availability: 35, rent: 25, deposit: 25,
+  fee: 25, homeType: 20, area: 20, floor: 12,
+});
+const fields = Object.keys(roomFieldLimits);
+const conversationIntents = ["room", "correction", "greeting", "uncertain", "pause", "off_topic", "submit",
+  "service_rent", "service_fees", "service_students", "service_visit", "service_photos", "service_other"];
 const format = {
   type: "json_schema",
   name: "room_conditions",
@@ -38,9 +46,59 @@ const format = {
     required: ["updates", "reply"],
   },
 };
+const conversationFormat = {
+  ...format,
+  name: "room_conversation",
+  schema: {
+    ...format.schema,
+    properties: {
+      ...format.schema.properties,
+      intent: { type: "string", enum: conversationIntents },
+      reply: { type: "string", description: "One short Korean follow-up question about a missing room or neighborhood, or an empty string." },
+    },
+    required: ["updates", "reply", "intent"],
+  },
+};
 
 function failure(code) {
   return Object.assign(new Error(code), { code });
+}
+
+function allowKeys(value, keys) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
+}
+
+function publicText(value, limit) {
+  if (typeof value !== "string" || Array.from(value).length > limit) throw failure("invalid_context");
+  const clean = value.normalize("NFKC").trim();
+  return Array.from(clean).length > limit || roomChatPrivate(clean) || /[<>\u0000-\u001f]/u.test(clean) ? "" : clean;
+}
+
+export function sanitizeRoomContext(context) {
+  if (!allowKeys(context, ["fields", "recent", "hasContact"])) throw failure("invalid_context");
+  const safe = {};
+  if (context.fields !== undefined) {
+    if (!allowKeys(context.fields, fields)) throw failure("invalid_context");
+    safe.fields = {};
+    for (const [key, value] of Object.entries(context.fields)) {
+      const clean = publicText(value, roomFieldLimits[key]);
+      if (clean) safe.fields[key] = clean;
+    }
+  }
+  if (context.recent !== undefined) {
+    if (!Array.isArray(context.recent) || context.recent.length > 4) throw failure("invalid_context");
+    safe.recent = [];
+    for (const entry of context.recent) {
+      if (!allowKeys(entry, ["role", "text"]) || !["user", "assistant"].includes(entry.role)) throw failure("invalid_context");
+      const text = publicText(entry.text, 150);
+      if (text) safe.recent.push({ role: entry.role, text });
+    }
+  }
+  if (context.hasContact !== undefined) {
+    if (typeof context.hasContact !== "boolean") throw failure("invalid_context");
+    safe.hasContact = context.hasContact;
+  }
+  return safe;
 }
 
 export function prepareOpenAIRequest(instructions, turn) {
@@ -48,17 +106,27 @@ export function prepareOpenAIRequest(instructions, turn) {
       !turn.message || !(turn.focus === "" || fields.includes(turn.focus))) throw failure("unavailable");
   if (instructions.length > maximumBodyBytes || turn.message.length > 500) throw failure("request_too_large");
 
-  const body = JSON.stringify({
+  const input = { message: turn.message, focus: turn.focus };
+  if (turn.context !== undefined) input.context = sanitizeRoomContext(turn.context);
+  const packet = {
     model: openAIModel,
     instructions,
-    input: JSON.stringify({ message: turn.message, focus: turn.focus }),
-    text: { format },
+    input: JSON.stringify(input),
+    text: { format: input.context ? conversationFormat : format },
     reasoning: { effort: "none" },
     service_tier: "default",
     max_output_tokens: maximumOutputTokens,
     store: false,
-  });
-  const bodyBytes = new TextEncoder().encode(body).byteLength;
+  };
+  const encoder = new TextEncoder();
+  let body = JSON.stringify(packet);
+  let bodyBytes = encoder.encode(body).byteLength;
+  while (bodyBytes > maximumBodyBytes && input.context?.recent?.length) {
+    input.context.recent.shift();
+    packet.input = JSON.stringify(input);
+    body = JSON.stringify(packet);
+    bodyBytes = encoder.encode(body).byteLength;
+  }
   if (bodyBytes > maximumBodyBytes) throw failure("request_too_large");
   // Byte-level tokenization uses at most one token per UTF-8 byte. Count the whole
   // serialized request, including the output schema, then allow for message framing.
