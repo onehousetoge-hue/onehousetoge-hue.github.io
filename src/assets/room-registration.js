@@ -19,7 +19,7 @@ function domesticPhone(value) {
   return /^0\d{8,10}$/.test(digits) ? digits : "";
 }
 function localAnswer(text) {
-  if (/학생|입주자|누가.*결정/.test(text) && /고르|골라|결정|선택|소개서|선발/.test(text)) return "학생 소개서를 받아본 뒤, 함께 지낼지는 직접 결정하세요.";
+  if (/학생|입주자|누가.*결정/.test(text) && /고르|고를|골라|결정|선택|소개서|선발/.test(text)) return "학생 소개서를 받아본 뒤, 함께 지낼지는 직접 결정하세요.";
   if (/왜|이유|어디에|용도/.test(text) && /번호|연락|전화/.test(text)) return "매니저가 방 등록을 확인하고 연락드릴 때 사용해요.";
   if (/사진/.test(text) && /필수|나중|없|꼭|해야/.test(text)) return "사진은 선택 사항이에요. 나중에 매니저에게 전달하셔도 돼요.";
   if (/주소|위치|동네/.test(text) && /왜|어디까지|꼭|어디에|자세히/.test(text)) return "집이 있는 지역을 알아볼 수 있도록 동네나 가까운 역 이름만 적어주시면 돼요.";
