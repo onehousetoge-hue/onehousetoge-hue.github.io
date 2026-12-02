@@ -1,4 +1,5 @@
 const contactEmail = "contact@hanjibung.kr";
+const kakaoChannelUrl = "https://pf.kakao.com/_xfareX";
 
 export const site = Object.freeze({
   name: "한지붕",
@@ -13,6 +14,8 @@ export const site = Object.freeze({
   address: "서울특별시 노원구 동일로 195길",
   phone: "010-4587-9428",
   phoneHref: "tel:+821045879428",
+  kakaoChannelUrl,
+  kakaoChatUrl: `${kakaoChannelUrl}/chat`,
   email: contactEmail,
   emailHref: `mailto:${contactEmail}`,
   url: "https://hanjibung.kr",

@@ -31,7 +31,6 @@
   letter-spacing: -.055em;
 }
 .service-intake .intake-intro p { margin-top: 18px; color: #e4eff7; font-size: 18px; line-height: 1.65; text-wrap: balance; }
-.intake-intro p span { display: block; }
 .intake-photo { position: relative; grid-area: photo; min-width: 0; }
 .intake-photo img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%; }
 .intake-card {
@@ -41,6 +40,20 @@
   scroll-margin-block-start: 20px;
   background: #fff;
 }
+.intake-kakao { margin-bottom: 24px; padding-bottom: 24px; border-bottom: 1px solid var(--intake-line); }
+.intake-kakao-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; margin-top: 14px; }
+.intake-kakao-links a { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; }
+.intake-kakao-links .intake-chat-link {
+  padding: 8px 20px;
+  border-radius: 10px;
+  background: #fee500;
+  color: #191919;
+  font-size: 17px;
+  font-weight: 700;
+}
+.intake-chat-link:hover { background: #f6dc00; }
+.intake-kakao-links .intake-channel-link { color: #315879; font-size: 16px; text-decoration: underline; text-underline-offset: 4px; }
+.intake-kakao-links a:focus-visible { outline: 3px solid #215fc0; outline-offset: 2px; }
 .intake-card-heading {
   display: flex;
   align-items: baseline;

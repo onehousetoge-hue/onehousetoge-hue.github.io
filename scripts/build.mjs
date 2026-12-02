@@ -58,7 +58,7 @@ await emit("/reservation/", layout({ title: "예상 월세 무료 진단 신청"
 for (const [route, title, description, body, styles] of [
   ["/about/", "한지붕 소개", "MBC 뉴스데스크가 만난 어르신과 대학생의 한집살이, 김현수 대표의 인터뷰를 영상으로 보세요. 서울 노원구 공릉동에서 시작한 비영리단체 한지붕이 빈방 준비부터 입주 후 생활까지 어떻게 돕는지 소개합니다.", headlineExperiment + aboutPage(), [aboutStylesheetUrl]],
   ["/how-it-works/", "한지붕 활용 방법", "우리 집에 함께 살 학생은 집주인이 직접 결정해요. 먼저 학생 소개서를 읽고, 만나 보고 싶은 학생과 이야기를 나눠 보세요. 생활 방식이 맞지 않으면 다른 학생을 소개받을 수 있어요.", headlineExperiment + hostGuidePage(), [hostGuideStylesheetUrl]],
-  ["/consultation/", "상담 신청하기", "빈방 활용이나 대학생과의 공동생활에 대해 궁금한 점을 한지붕 매니저에게 남겨 주세요. 이름과 연락처, 질문을 보내면 매니저가 답변합니다.", intakePage(), [reservationStylesheetUrl, serviceStylesheetUrl]],
+  ["/consultation/", "상담 신청하기", "빈방 활용이나 대학생과의 공동생활에 대해 한지붕 카카오톡 채널로 문의하세요. 전화 상담을 원하시면 연락처와 궁금한 점을 남겨 주세요.", intakePage(), [reservationStylesheetUrl, serviceStylesheetUrl]],
   ["/rooms/register/", "방 등록하기", "학생에게 내어줄 방과 동네를 편하게 말씀해 주세요. 한지붕 AI와 정리한 내용을 확인하고 연락받을 번호를 남기면 담당 매니저에게 비공개로 방 등록을 신청할 수 있습니다.", roomRegistrationPage(), [registrationStylesheetUrl, registrationToolsStylesheetUrl]],
 ]) {
   const stylesheetLinks = styles.map((href) => `<link rel="stylesheet" href="${href}">`).join("");
